@@ -29,10 +29,10 @@ struct SettingsSecurityCard: View {
                     AgSwitchRow(
                         title: vm.biometricTitle,
                         isOn: Binding(
-                            get: { !vm.lockState.hasPassword && vm.biometricUnlockEnabled },
+                            get: { vm.biometricUnlockEnabled },
                             set: { vm.setBiometricUnlock($0) }
                         ),
-                        disabled: vm.lockState.hasPassword || (!vm.biometricAvailable && !vm.biometricUnlockEnabled)
+                        disabled: !vm.biometricAvailable && !vm.biometricUnlockEnabled
                     )
 
                     VStack(alignment: .leading, spacing: 6) {

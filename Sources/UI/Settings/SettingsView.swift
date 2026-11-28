@@ -61,7 +61,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = vm.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v1.0.0" }
+        if trimmed.isEmpty { return "v1.1.0" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
@@ -149,7 +149,7 @@ struct SettingsView: View {
     private var touchCursorCard: some View {
         AgCard {
             VStack(alignment: .leading, spacing: 12) {
-                Text("触控板光标灵敏度")
+                Text("触控光标")
                     .font(.system(size: 15.5, weight: .semibold))
                     .foregroundColor(AgPalette.textPrimary)
 
@@ -193,12 +193,18 @@ struct SettingsView: View {
     private var terminalDisplayCard: some View {
         AgCard {
             VStack(alignment: .leading, spacing: 11) {
-                Text("终端显示与防误触粘贴")
+                Text("终端")
                     .font(.system(size: 15.5, weight: .semibold))
                     .foregroundColor(AgPalette.textPrimary)
 
                 AgSwitchRow(title: "命令自动补全", isOn: settingBinding(\.autocompleteEnabled))
+                if vm.settings.autocompleteEnabled {
+                    AgSwitchRow(title: "历史命令补全", isOn: settingBinding(\.autocompleteFromHistory))
+                }
+                AgSwitchRow(title: "默认英文键盘", isOn: settingBinding(\.autoSwitchEnglishIme))
                 AgSwitchRow(title: "主机状态栏", isOn: settingBinding(\.monitorBarEnabled))
+                AgSwitchRow(title: "目录跟随终端", isOn: settingBinding(\.sftpFollowTerminal))
+                AgSwitchRow(title: "连接后打开文件", isOn: settingBinding(\.autoOpenSftp))
                 AgSwitchRow(title: "防误触粘贴拦截", isOn: settingBinding(\.pasteGuardEnabled))
                 AgSwitchRow(title: "关键字高亮", isOn: settingBinding(\.keywordHighlightEnabled))
                 AgSwitchRow(title: "记录命令历史", isOn: settingBinding(\.recordCommands))
