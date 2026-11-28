@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,8 +21,6 @@ const maxPackedStderrBytes = 64 * 1024
 
 var packedDownloadTimeout = 30 * time.Minute
 
-// SFTPDownloadPacked streams a remote directory/file via gzip-compressed `tar -czf -` over SSH
-// and unpacks directly into localDir without leaving any temporary archive on the server.
 func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (int, error) {
 	client, err := m.getSSHClient(sessionID)
 	if err != nil {
@@ -30,6 +29,9 @@ func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (in
 	clean := path.Clean(strings.TrimSpace(remotePath))
 	if clean == "" || clean == "/" || clean == "." {
 		return 0, fmt.Errorf("无效的远程目录路径")
+	}
+	if err := m.ensureSSHMatchesSFTPRoot(sessionID); err != nil {
+		return 0, err
 	}
 	parentDir := path.Dir(clean)
 	baseName := path.Base(clean)
@@ -42,24 +44,26 @@ func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (in
 	if err != nil {
 		return 0, fmt.Errorf("创建打包传输会话失败: %w", err)
 	}
-	abortedSession := false
-	defer func() {
-		if !abortedSession {
-			_ = sshSess.Close()
-		}
-	}()
-
 	stdout, err := sshSess.StdoutPipe()
 	if err != nil {
+		_ = sshSess.Close()
 		return 0, err
 	}
 	stderr := newBoundedBuffer(maxPackedStderrBytes, true)
 	sshSess.Stderr = stderr
 
+	guard := newSSHSessionGuard(sshSess)
+	abortedSession := false
+	defer func() {
+		if !abortedSession {
+			guard.close()
+		}
+	}()
+
 	cmd := buildPackedDownloadCommand(parentDir, baseName)
 	startCh := make(chan error, 1)
 	go func() {
-		startCh <- sshSess.Start(cmd)
+		startCh <- guard.start(cmd)
 	}()
 	select {
 	case startErr := <-startCh:
@@ -68,7 +72,7 @@ func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (in
 		}
 	case <-dlCtx.Done():
 		abortedSession = true
-		abortSSHSession(sshSess)
+		guard.abort()
 		return 0, fmt.Errorf("启动远程流式打包失败: %w", dlCtx.Err())
 	}
 
@@ -76,7 +80,7 @@ func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (in
 		TransferID: uuid.NewString(),
 		SessionID:  sessionID,
 		Direction:  "download",
-		FileName:   baseName + " (打包下载)",
+		FileName:   baseName,
 		RemotePath: clean,
 		LocalPath:  localDir,
 		Status:     "running",
@@ -104,14 +108,15 @@ func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (in
 		fileCount, unpackErr = res.count, res.err
 	case <-dlCtx.Done():
 		abortedSession = true
-		abortSSHSession(sshSess)
+		guard.abort()
+		<-unpackCh
 		unpackErr = dlCtx.Err()
 	}
 
 	if unpackErr != nil {
 		if !abortedSession {
 			abortedSession = true
-			abortSSHSession(sshSess)
+			guard.abort()
 		}
 	} else {
 		waitCh := make(chan error, 1)
@@ -122,7 +127,7 @@ func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (in
 		case waitErr = <-waitCh:
 		case <-dlCtx.Done():
 			abortedSession = true
-			abortSSHSession(sshSess)
+			guard.abort()
 			waitErr = dlCtx.Err()
 		}
 	}
@@ -206,7 +211,17 @@ func unpackTarStreamWithProgress(r io.Reader, destRoot string, tracker *progress
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return count, err
 			}
-			f, err := os.Create(target)
+			if st, lErr := os.Lstat(target); lErr == nil {
+				if st.IsDir() {
+					return count, fmt.Errorf("目标路径已存在同名目录: %s", hdr.Name)
+				}
+				_ = os.Remove(target)
+			}
+			perm := os.FileMode(0o644)
+			if hdr.Mode&0o111 != 0 {
+				perm = 0o755
+			}
+			f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 			if err != nil {
 				return count, err
 			}
@@ -236,21 +251,49 @@ func unpackTarStreamWithProgress(r io.Reader, destRoot string, tracker *progress
 	return count, nil
 }
 
+func isWindowsReservedDeviceName(seg string) bool {
+	stem := seg
+	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
+		stem = stem[:dot]
+	}
+	stem = strings.ToUpper(strings.TrimSpace(stem))
+	switch stem {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	default:
+		return false
+	}
+}
+
 func safeJoinLocal(absRoot, tarEntryName string) (string, error) {
+	return safeJoinLocalForOS(absRoot, tarEntryName, runtime.GOOS)
+}
+
+func safeJoinLocalForOS(absRoot, tarEntryName, goos string) (string, error) {
 	if strings.ContainsRune(tarEntryName, 0) {
 		return "", fmt.Errorf("检测到不安全的归档路径: %s", tarEntryName)
 	}
-	norm := strings.ReplaceAll(tarEntryName, "\\", "/")
+	norm := tarEntryName
+	if goos == "windows" {
+		norm = strings.ReplaceAll(norm, "\\", "/")
+	}
 	for _, seg := range strings.Split(norm, "/") {
 		if seg == "" || seg == "." {
 			continue
 		}
-		if strings.ContainsAny(seg, `:*?"<>|`) {
-			return "", fmt.Errorf("检测到不安全的归档路径（含非法字符）: %s", tarEntryName)
+		if seg == ".." {
+			return "", fmt.Errorf("检测到不安全的归档路径: %s", tarEntryName)
 		}
 		for _, r := range seg {
 			if r < 0x20 {
 				return "", fmt.Errorf("检测到不安全的归档路径（含控制字符）: %s", tarEntryName)
+			}
+		}
+		if goos == "windows" {
+			if strings.ContainsAny(seg, `:*?"<>|`) || strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") || isWindowsReservedDeviceName(seg) {
+				return "", fmt.Errorf("检测到不安全的归档路径（含非法字符）: %s", tarEntryName)
 			}
 		}
 	}
@@ -273,10 +316,12 @@ func safeJoinLocal(absRoot, tarEntryName string) (string, error) {
 	return absTarget, nil
 }
 
-// SFTPCompress compresses one or more entries inside remoteDir into .tar.gz or .zip.
 func (m *Manager) SFTPCompress(sessionID, remoteDir string, names []string, format string) (string, error) {
 	client, err := m.getSSHClient(sessionID)
 	if err != nil {
+		return "", err
+	}
+	if err := m.ensureSSHMatchesSFTPRoot(sessionID); err != nil {
 		return "", err
 	}
 	rawDir := strings.TrimSpace(remoteDir)

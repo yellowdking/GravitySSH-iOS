@@ -51,9 +51,17 @@ func TestUnpackTarStreamAndPathTraversalGuard(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{
-		`..\..\evil.txt`,
-		`D:evil.txt`,
+		"../evil.txt",
+		"sub/../../evil.txt",
 		"bad\x00name",
+		"dir/ctrl\x07.txt",
+	} {
+		if _, err := safeJoinLocal(dest, bad); err == nil {
+			t.Fatalf("expected unsafe path %q to be rejected", bad)
+		}
+	}
+	for _, winBad := range []string{
+		`..\..\evil.txt`,
 		"dir/sha256:abc",
 		"file.txt:Zone.Identifier",
 		"dir/a*b.txt",
@@ -62,11 +70,17 @@ func TestUnpackTarStreamAndPathTraversalGuard(t *testing.T) {
 		"dir/a<b.txt",
 		"dir/a>b.txt",
 		"dir/a|b.txt",
-		"dir/ctrl\x07.txt",
+		"dir/NUL.txt",
+		"dir/COM1.log",
+		"dir/trailing.",
 	} {
-		if _, err := safeJoinLocal(dest, bad); err == nil {
-			t.Fatalf("expected unsafe path %q to be rejected", bad)
+		if _, err := safeJoinLocalForOS(dest, winBad, "windows"); err == nil {
+			t.Fatalf("expected Windows unsafe path %q to be rejected", winBad)
 		}
+	}
+	// macOS / iOS / Linux must allow colons in filenames (e.g. ISO-8601 timestamps, Maildir).
+	if _, err := safeJoinLocalForOS(dest, "logs/2026-01-01T12:00:00Z.log", "darwin"); err != nil {
+		t.Fatalf("expected colon filename allowed on darwin/ios, got: %v", err)
 	}
 
 	// Partial file cleanup on truncated tar copy error
@@ -200,6 +214,19 @@ func TestSFTPCompressEmptyDirAndExtractTreeCacheInvalidation(t *testing.T) {
 		},
 	}
 	m.sessions["s1"] = s
+
+	// Chrooted SFTP (sftpWD == "/" != ssh pwd) must be blocked from running remote shell archive commands.
+	if _, err := m.SFTPCompress("s1", "/work", []string{"foo"}, "tar.gz"); err == nil {
+		t.Fatal("expected chrooted SFTP session to reject SFTPCompress")
+	}
+	if _, err := m.SFTPExtractArchive("s1", "/work/pkg.tar.gz"); err == nil {
+		t.Fatal("expected chrooted SFTP session to reject SFTPExtractArchive")
+	}
+
+	s.mu.Lock()
+	s.sshSameFSChecked = true
+	s.sshSameFS = true
+	s.mu.Unlock()
 
 	if _, err := m.SFTPCompress("s1", "", []string{"foo"}, "tar.gz"); err != nil {
 		t.Fatalf("SFTPCompress with empty dir failed: %v", err)
