@@ -1,0 +1,349 @@
+package syncsvc
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yellowdking/GravitySSH-iOS/internal/models"
+	"github.com/yellowdking/GravitySSH-iOS/internal/sshkey"
+	"github.com/yellowdking/GravitySSH-iOS/internal/vault"
+	"github.com/yellowdking/synctool/sdk/go/envelope"
+)
+
+var testRelayBinPath string
+
+func findGoExecutable() string {
+	candidates := []string{
+		`C:\Users\me\AppData\Local\GravitySSHTools\go\bin\go.exe`,
+	}
+	if goroot := runtime.GOROOT(); goroot != "" {
+		exe := "go"
+		if runtime.GOOS == "windows" {
+			exe = "go.exe"
+		}
+		candidates = append(candidates, filepath.Join(goroot, "bin", exe))
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	if p, err := exec.LookPath("go"); err == nil {
+		return p
+	}
+	return "go"
+}
+
+func TestMain(m *testing.M) {
+	tmpBuildDir, err := os.MkdirTemp("", "gssh-synctool-relay-bin-*")
+	if err == nil {
+		goExe := findGoExecutable()
+		binName := "synctool-relay"
+		if runtime.GOOS == "windows" {
+			binName += ".exe"
+		}
+		binPath := filepath.Join(tmpBuildDir, binName)
+		buildCmd := exec.Command(goExe, "build", "-o", binPath, "github.com/yellowdking/synctool/cmd/synctool-relay")
+		if bOut, bErr := buildCmd.CombinedOutput(); bErr == nil {
+			testRelayBinPath = binPath
+		} else {
+			fmt.Fprintf(os.Stderr, "build synctool-relay failed: %v\n%s\n", bErr, string(bOut))
+		}
+	}
+
+	code := m.Run()
+	if tmpBuildDir != "" {
+		_ = os.RemoveAll(tmpBuildDir)
+	}
+	os.Exit(code)
+}
+
+func startLiveRelay(t *testing.T, spoolMode string) string {
+	t.Helper()
+	if testRelayBinPath == "" {
+		t.Fatal("synctool-relay binary was not built in TestMain")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("pick free port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	dataDir := t.TempDir()
+	initCmd := exec.Command(testRelayBinPath, "init", "--public-host", "127.0.0.1", "--listen", addr, "--data-dir", dataDir)
+	initOut, err := initCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("synctool-relay init failed: %v\n%s", err, string(initOut))
+	}
+	var relayURI string
+	for _, line := range strings.Split(string(initOut), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "synctool://relay?") {
+			relayURI = trimmed
+			break
+		}
+	}
+	if relayURI == "" {
+		t.Fatalf("failed to find synctool://relay URI in init output:\n%s", string(initOut))
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	serveCmd := exec.CommandContext(ctx, testRelayBinPath, "serve",
+		"--listen", addr,
+		"--public-host", "127.0.0.1",
+		"--profile", "standard",
+		"--spool", spoolMode,
+		"--data-dir", dataDir,
+	)
+	if err := serveCmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("start synctool-relay serve: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = serveCmd.Wait()
+	})
+
+	// Wait until Ping succeeds.
+	mgr := NewManager(nil, nil)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, pErr := mgr.TestRelay(context.Background(), nil, relayURI); pErr == nil {
+			return relayURI
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for live synctool-relay at %s", addr)
+	return ""
+}
+
+type testPeer struct {
+	store     *vault.Store
+	mgr       *Manager
+	mu        sync.Mutex
+	previews  map[string]models.SyncBundle
+	events    []models.SyncFlowStatus
+	inboxHits int
+}
+
+func newTestPeer(t *testing.T, label string) *testPeer {
+	t.Helper()
+	store, err := vault.Open(filepath.Join(t.TempDir(), "vault.gsv"), nil)
+	if err != nil {
+		t.Fatalf("vault.Open: %v", err)
+	}
+	p := &testPeer{
+		store:    store,
+		previews: make(map[string]models.SyncBundle),
+	}
+	p.mgr = NewManager(
+		func(eventName string, payload any) {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			switch eventName {
+			case "sync:flow_status":
+				if st, ok := payload.(models.SyncFlowStatus); ok {
+					p.events = append(p.events, st)
+				}
+			case "sync:inbox_updated":
+				p.inboxHits++
+			}
+		},
+		func(bundle models.SyncBundle) models.SyncReceivePreview {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			id := fmt.Sprintf("pv-%d", len(p.previews)+1)
+			p.previews[id] = bundle
+			return models.SyncReceivePreview{
+				PreviewID:      id,
+				SchemaVersion:  bundle.SchemaVersion,
+				ExportedAt:     bundle.ExportedAt,
+				SourcePlatform: bundle.SourcePlatform,
+				SourceDevice:   bundle.SourceDevice,
+				ServerCount:    len(bundle.Servers),
+				KeyCount:       len(bundle.SSHKeys),
+				ShortcutCount:  len(bundle.Shortcuts),
+				TemplateCount:  len(bundle.Templates),
+			}
+		},
+	)
+	if err := p.mgr.SetDeviceLabel(store, label); err != nil {
+		t.Fatalf("SetDeviceLabel: %v", err)
+	}
+	t.Cleanup(func() {
+		p.mgr.CloseAllOnLock()
+		_ = store.Close()
+	})
+	return p
+}
+
+func seedVaultSample(t *testing.T, st *vault.Store) models.SSHKeyMeta {
+	t.Helper()
+	pemStr, _, err := sshkey.GenerateKeyPair("ed25519", "alice@pc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyMeta, err := st.ImportSSHKey("Prod-Ed25519", pemStr, "", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveServer(models.ServerSaveRequest{
+		Name:     "HK-Edge-1",
+		Host:     "198.51.100.88",
+		Port:     2222,
+		Username: "ubuntu",
+		AuthType: models.AuthBoth,
+		Password: "edge-password-secret",
+		SSHKeyID: keyMeta.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return keyMeta
+}
+
+func waitFlowState(t *testing.T, mgr *Manager, sessionID string, wantStates ...string) models.SyncFlowStatus {
+	t.Helper()
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := mgr.GetFlowStatus(sessionID)
+		if err != nil {
+			t.Fatalf("GetFlowStatus(%s): %v", sessionID, err)
+		}
+		for _, w := range wantStates {
+			if st.State == w {
+				return st
+			}
+		}
+		if st.State == "error" || st.State == "cancelled" {
+			t.Fatalf("flow %s entered unexpected terminal state %q: %s", sessionID, st.State, st.Message)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st, _ := mgr.GetFlowStatus(sessionID)
+	t.Fatalf("timed out waiting for %v on flow %s (last=%+v)", wantStates, sessionID, st)
+	return models.SyncFlowStatus{}
+}
+
+func TestParcelCodecAlwaysTwoPartRoleFallbacksAndBombGuard(t *testing.T) {
+	bundle := models.SyncBundle{
+		SchemaVersion:  1,
+		ExportedAt:     "2026-11-28T00:00:00Z",
+		SourcePlatform: "windows",
+		SourceDevice:   "Alice-Desktop",
+		Servers:        []models.ServerConfig{{ID: "s1", Name: "S1", Host: "10.0.0.1", Port: 22, Username: "root", Password: "TOP_SECRET_PASSWORD"}},
+		SSHKeys:        []models.SSHKeyRecord{{ID: "k1", Name: "K1", PrivateKeyPEM: "PRIVATE_PEM_SECRET"}},
+	}
+
+	parcel, cleanup, err := BuildVaultParcel(bundle)
+	if err != nil {
+		t.Fatalf("BuildVaultParcel failed: %v", err)
+	}
+	defer cleanup()
+
+	if parcel.AppID != AppID || parcel.Schema != Schema || len(parcel.Blobs) != 1 {
+		t.Fatalf("unexpected parcel structure: %+v", parcel)
+	}
+	inlineBytes, _ := json.Marshal(parcel.InlinePayload)
+	if len(inlineBytes) >= MaxInlineSummaryBytes {
+		t.Fatalf("inline summary exceeded 512B: %d", len(inlineBytes))
+	}
+	if bytes.Contains(inlineBytes, []byte("TOP_SECRET_PASSWORD")) || bytes.Contains(inlineBytes, []byte("PRIVATE_PEM_SECRET")) {
+		t.Fatal("CRITICAL: InlinePayload leaked secrets!")
+	}
+	if parcel.Blobs[0].Role != RoleVaultBundle || parcel.Blobs[0].Encoding != "gzip" || parcel.Blobs[0].MIME != BlobMIMEGzip {
+		t.Fatalf("unexpected blob descriptor: %+v", parcel.Blobs[0])
+	}
+
+	// Write gzipped stream to a staging file and verify DecodeReceivedParcel gunzips AND wipes/deletes SafePath!
+	rc, sz, err := parcel.Blobs[0].OpenStream()
+	if err != nil || sz <= 0 {
+		t.Fatalf("OpenStream failed: sz=%d err=%v", sz, err)
+	}
+	stagePath := filepath.Join(t.TempDir(), "part_1.verified")
+	gzData := make([]byte, sz)
+	_, _ = rc.Read(gzData)
+	_ = rc.Close()
+	if err := os.WriteFile(stagePath, gzData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	decoded, err := DecodeReceivedParcel(envelope.ReceivedParcel{
+		Manifest: envelope.Manifest{
+			EnvelopeVersion: 1,
+			AppID:           AppID,
+			Schema:          Schema,
+			InlinePayload:   parcel.InlinePayload,
+		},
+		Blobs: []envelope.ReceivedBlob{{
+			Descriptor: envelope.BlobDescriptor{PartID: 1, Role: RoleVaultDump, Encoding: "gzip"},
+			SafePath:   stagePath,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("DecodeReceivedParcel (role=vault_dump, gzip) failed: %v", err)
+	}
+	if len(decoded.Servers) != 1 || decoded.Servers[0].Password != "TOP_SECRET_PASSWORD" {
+		t.Fatalf("decoded bundle mismatch: %+v", decoded)
+	}
+	if _, statErr := os.Stat(stagePath); !os.IsNotExist(statErr) {
+		t.Fatal("expected staging SafePath to be wiped and removed by DecodeReceivedParcel")
+	}
+
+	// Verify identity encoding + empty-blobs inline_payload fallback + >16MiB gzip bomb rejection.
+	rawPath := filepath.Join(t.TempDir(), "raw.json")
+	rawJSON, _ := json.Marshal(bundle)
+	_ = os.WriteFile(rawPath, rawJSON, 0o600)
+	if _, err := DecodeReceivedParcel(envelope.ReceivedParcel{
+		Manifest: envelope.Manifest{AppID: AppID, Schema: Schema},
+		Blobs: []envelope.ReceivedBlob{{
+			Descriptor: envelope.BlobDescriptor{PartID: 1, Role: RoleVaultBundle, Encoding: "identity"},
+			SafePath:   rawPath,
+		}},
+	}); err != nil {
+		t.Fatalf("identity blob decode failed: %v", err)
+	}
+
+	if _, err := DecodeReceivedParcel(envelope.ReceivedParcel{
+		Manifest: envelope.Manifest{
+			AppID:         AppID,
+			Schema:        Schema,
+			InlinePayload: map[string]any{"bundle": string(rawJSON)},
+		},
+	}); err != nil {
+		t.Fatalf("empty-blobs inline_payload fallback failed: %v", err)
+	}
+
+	// Gzip bomb (> 16 MiB zeros compressed into ~17 KB) must be rejected cleanly!
+	var bombBuf bytes.Buffer
+	gzw := gzip.NewWriter(&bombBuf)
+	zeros := make([]byte, 1024*1024)
+	for i := 0; i < 17; i++ {
+		_, _ = gzw.Write(zeros)
+	}
+	_ = gzw.Close()
+	bombPath := filepath.Join(t.TempDir(), "bomb.gz")
+	_ = os.WriteFile(bombPath, bombBuf.Bytes(), 0o600)
+	if _, err := DecodeReceivedParcel(envelope.ReceivedParcel{
+		Manifest: envelope.Manifest{AppID: AppID, Schema: Schema},
+		Blobs: []envelope.ReceivedBlob{{
+			Descriptor: envelope.BlobDescriptor{PartID: 1, Role: RoleVaultBundle, Encoding: "gzip"},
+			SafePath:   bombPath,
+		}},
+	}); err == nil {
+		t.Fatal("expected >16MiB gzip bomb to be rejected")
+	}
+}
+
