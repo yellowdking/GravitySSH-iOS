@@ -1,0 +1,394 @@
+import Foundation
+#if canImport(GravityCore)
+@_implementationOnly import GravityCore
+#endif
+
+struct EmptyPayload: Codable, Sendable {
+    init() {}
+}
+
+enum GravityCoreError: LocalizedError {
+    case notInitialized
+    case bridgeFailure(String)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .notInitialized:
+            return "核心尚未初始化"
+        case .bridgeFailure(let msg):
+            return msg
+        case .invalidResponse:
+            return "核心返回格式异常"
+        }
+    }
+}
+
+struct CoreRPCEnvelope<T: Decodable>: Decodable {
+    let ok: Bool
+    let data: T?
+    let error: String?
+}
+
+struct CoreEventEnvelope: Decodable, Sendable {
+    let type: String
+    let sessionId: String?
+    let dataB64: String?
+    let session: SessionInfo?
+    let progress: TransferProgress?
+    let items: [SyncInboxItem]?
+    let status: SyncFlowStatus?
+    let serverId: String?
+}
+
+final class GravityCoreBridge: @unchecked Sendable {
+    static let shared = GravityCoreBridge()
+
+    static var isNativeCoreLinked: Bool {
+        #if canImport(GravityCore)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    private let rpcQueue = DispatchQueue(label: "com.yellowdking.gravityssh.core.rpc", qos: .userInitiated, attributes: .concurrent)
+    private let eventQueue = DispatchQueue(label: "com.yellowdking.gravityssh.core.events", qos: .userInteractive)
+    private let writeQueue = DispatchQueue(label: "com.yellowdking.gravityssh.core.write", qos: .userInteractive)
+    private let stateLock = NSLock()
+
+    private var initialized = false
+    private var eventLoopActive = false
+
+    var onTerminalData: (@Sendable (String, Data) -> Void)?
+    var onEvent: (@Sendable (CoreEventEnvelope) -> Void)?
+
+    #if !canImport(GravityCore)
+    private var stubLockState = VaultLockState(locked: false, hasPassword: false, vaultPath: "", schemaVersion: 6)
+    private var stubPassword: String = ""
+    private var stubSettings = AppSettings()
+    private var stubServers: [ServerView] = []
+    private var stubKeys: [SSHKeyMeta] = []
+    private var stubShortcuts: [CommandShortcut] = []
+    private var stubTemplates: [BuiltinTemplate] = []
+    #endif
+
+    private init() {}
+
+    func initialize(
+        dataDir: String,
+        tempDir: String,
+        deviceName: String,
+        appVersion: String,
+        deviceKeyHex: String
+    ) async throws -> VaultLockState {
+        let state: VaultLockState = try await withCheckedThrowingContinuation { continuation in
+            rpcQueue.async(flags: .barrier) { [weak self] in
+                guard let self else {
+                    continuation.resume(throwing: GravityCoreError.notInitialized)
+                    return
+                }
+                do {
+                    let result = try self.initializeSync(
+                        dataDir: dataDir,
+                        tempDir: tempDir,
+                        deviceName: deviceName,
+                        appVersion: appVersion,
+                        deviceKeyHex: deviceKeyHex
+                    )
+                    self.stateLock.lock()
+                    self.initialized = true
+                    self.stateLock.unlock()
+                    self.startEventLoopIfNeeded()
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        return state
+    }
+
+    func call<Req: Encodable & Sendable, Resp: Decodable & Sendable>(
+        _ method: String,
+        _ payload: Req
+    ) async throws -> Resp {
+        let payloadJSON: String
+        do {
+            let encoded = try JSONEncoder().encode(payload)
+            payloadJSON = String(data: encoded, encoding: .utf8) ?? "{}"
+        } catch {
+            throw GravityCoreError.bridgeFailure("请求编码失败: \(error.localizedDescription)")
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            rpcQueue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(throwing: GravityCoreError.notInitialized)
+                    return
+                }
+                do {
+                    let raw = try self.invokeRawJSON(method: method, payloadJSON: payloadJSON)
+                    let decoded: Resp = try Self.decodeEnvelope(raw)
+                    continuation.resume(returning: decoded)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    func callEmpty<Resp: Decodable & Sendable>(_ method: String) async throws -> Resp {
+        try await call(method, EmptyPayload())
+    }
+
+    func writeInput(sessionId: String, data: Data) {
+        guard !sessionId.isEmpty, !data.isEmpty else { return }
+        writeQueue.async {
+            #if canImport(GravityCore)
+            Self.withMutableCString(sessionId) { sidPtr in
+                var copy = [UInt8](data)
+                copy.withUnsafeMutableBytes { rawBuf in
+                    guard let base = rawBuf.baseAddress else { return }
+                    let charPtr = base.assumingMemoryBound(to: CChar.self)
+                    _ = GravityCoreWriteInput(sidPtr, charPtr, Int32(copy.count))
+                }
+            }
+            #endif
+        }
+    }
+
+    func setSuspended(_ suspended: Bool) {
+        rpcQueue.async {
+            #if canImport(GravityCore)
+            GravityCoreSetSuspended(suspended ? 1 : 0)
+            #endif
+        }
+    }
+
+    private func startEventLoopIfNeeded() {
+        #if canImport(GravityCore)
+        stateLock.lock()
+        if eventLoopActive {
+            stateLock.unlock()
+            return
+        }
+        eventLoopActive = true
+        stateLock.unlock()
+
+        eventQueue.async { [weak self] in
+            let decoder = JSONDecoder()
+            while let self {
+                self.stateLock.lock()
+                let active = self.eventLoopActive
+                self.stateLock.unlock()
+                if !active { break }
+
+                guard let rawPtr = GravityCoreWaitEvents(250, 64) else {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    continue
+                }
+                let jsonString = String(cString: rawPtr)
+                GravityCoreFree(rawPtr)
+
+                if jsonString.isEmpty || jsonString == "[]" || jsonString == "null" {
+                    continue
+                }
+                guard let jsonData = jsonString.data(using: .utf8),
+                      let envelopes = try? decoder.decode([CoreEventEnvelope].self, from: jsonData) else {
+                    continue
+                }
+                for env in envelopes {
+                    if env.type == "terminal:data",
+                       let sid = env.sessionId,
+                       let b64 = env.dataB64,
+                       let bytes = Data(base64Encoded: b64) {
+                        self.onTerminalData?(sid, bytes)
+                    } else {
+                        self.onEvent?(env)
+                    }
+                }
+            }
+        }
+        #endif
+    }
+
+    private func initializeSync(
+        dataDir: String,
+        tempDir: String,
+        deviceName: String,
+        appVersion: String,
+        deviceKeyHex: String
+    ) throws -> VaultLockState {
+        #if canImport(GravityCore)
+        let rawJSON: String? = Self.withMutableCString(dataDir) { dataPtr in
+            Self.withMutableCString(tempDir) { tempPtr in
+                Self.withMutableCString(deviceName) { devPtr in
+                    Self.withMutableCString(appVersion) { verPtr in
+                        Self.withMutableCString(deviceKeyHex) { keyPtr in
+                            guard let ret = GravityCoreInit(dataPtr, tempPtr, devPtr, verPtr, keyPtr) else {
+                                return nil
+                            }
+                            defer { GravityCoreFree(ret) }
+                            return String(cString: ret)
+                        }
+                    }
+                }
+            }
+        }
+        guard let rawJSON else {
+            throw GravityCoreError.invalidResponse
+        }
+        return try Self.decodeEnvelope(rawJSON)
+        #else
+        stateLock.lock()
+        stubLockState.vaultPath = (dataDir as NSString).appendingPathComponent("gsshconfig/vault.gsv")
+        let st = stubLockState
+        stateLock.unlock()
+        return st
+        #endif
+    }
+
+    private func invokeRawJSON(method: String, payloadJSON: String) throws -> String {
+        #if canImport(GravityCore)
+        let rawJSON: String? = Self.withMutableCString(method) { methodPtr in
+            Self.withMutableCString(payloadJSON) { payloadPtr in
+                guard let ret = GravityCoreCallJSON(methodPtr, payloadPtr) else {
+                    return nil
+                }
+                defer { GravityCoreFree(ret) }
+                return String(cString: ret)
+            }
+        }
+        guard let rawJSON else {
+            throw GravityCoreError.invalidResponse
+        }
+        return rawJSON
+        #else
+        return try invokeStubJSON(method: method, payloadJSON: payloadJSON)
+        #endif
+    }
+
+    private static func decodeEnvelope<T: Decodable>(_ rawJSON: String) throws -> T {
+        guard let rawData = rawJSON.data(using: .utf8) else {
+            throw GravityCoreError.invalidResponse
+        }
+        let decoder = JSONDecoder()
+        let env: CoreRPCEnvelope<T>
+        do {
+            env = try decoder.decode(CoreRPCEnvelope<T>.self, from: rawData)
+        } catch {
+            throw GravityCoreError.bridgeFailure("响应解析失败: \(error.localizedDescription)")
+        }
+        guard env.ok else {
+            let msg = env.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw GravityCoreError.bridgeFailure(msg.isEmpty ? "操作失败" : msg)
+        }
+        if let value = env.data {
+            return value
+        }
+        for fallback in ["[]", "{}", "\"\"", "false", "0"] {
+            if let fallbackData = fallback.data(using: .utf8),
+               let value = try? decoder.decode(T.self, from: fallbackData) {
+                return value
+            }
+        }
+        throw GravityCoreError.invalidResponse
+    }
+
+    private static func withMutableCString<R>(_ string: String, _ body: (UnsafeMutablePointer<CChar>) -> R) -> R {
+        var cChars = Array(string.utf8CString)
+        return cChars.withUnsafeMutableBufferPointer { buffer in
+            body(buffer.baseAddress!)
+        }
+    }
+
+    #if !canImport(GravityCore)
+    private func invokeStubJSON(method: String, payloadJSON: String) throws -> String {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let pData = Data(payloadJSON.utf8)
+        let enc = JSONEncoder()
+        func ok<E: Encodable>(_ val: E) throws -> String {
+            let d = try enc.encode(val)
+            let s = String(data: d, encoding: .utf8) ?? "null"
+            return "{\"ok\":true,\"data\":\(s)}"
+        }
+        switch method {
+        case "getVaultLockState":
+            return try ok(stubLockState)
+        case "unlockVault":
+            let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
+            if stubLockState.hasPassword && dict["password"] != stubPassword {
+                return "{\"ok\":false,\"error\":\"主密码错误\"}"
+            }
+            stubLockState.locked = false
+            return try ok(true)
+        case "lockVault":
+            stubLockState.locked = true
+            return try ok(true)
+        case "setVaultPassword":
+            let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
+            if stubLockState.hasPassword && dict["currentPassword"] != stubPassword {
+                return "{\"ok\":false,\"error\":\"当前主密码错误\"}"
+            }
+            let next = dict["newPassword"] ?? ""
+            stubPassword = next
+            stubLockState.hasPassword = !next.isEmpty
+            stubLockState.locked = false
+            return try ok(true)
+        case "resetVaultWithBackup":
+            stubPassword = ""
+            stubLockState.hasPassword = false
+            stubLockState.locked = false
+            stubServers.removeAll()
+            stubKeys.removeAll()
+            return try ok(stubLockState.vaultPath + ".bak")
+        case "getSettings":
+            return try ok(stubSettings)
+        case "saveSettings":
+            if let s = try? JSONDecoder().decode(AppSettings.self, from: pData) { stubSettings = s }
+            return try ok(stubSettings)
+        case "listServers":
+            return try ok(stubServers)
+        case "saveServer":
+            let req = try JSONDecoder().decode(ServerSaveRequest.self, from: pData)
+            let id = req.id.isEmpty ? UUID().uuidString : req.id
+            let view = ServerView(
+                id: id,
+                name: req.name,
+                group: req.group,
+                color: req.color,
+                host: req.host,
+                port: req.port,
+                username: req.username,
+                authType: req.authType,
+                hasPassword: !req.password.isEmpty || req.keepExistingPassword,
+                sshKeyId: req.sshKeyId
+            )
+            if let idx = stubServers.firstIndex(where: { $0.id == id }) {
+                stubServers[idx] = view
+            } else {
+                stubServers.append(view)
+            }
+            return try ok(view)
+        case "deleteServer":
+            let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
+            stubServers.removeAll { $0.id == dict["id"] }
+            return try ok(true)
+        case "listSSHKeys":
+            return try ok(stubKeys)
+        case "listShortcuts":
+            return try ok(stubShortcuts)
+        case "listOpsTemplates":
+            return try ok(stubTemplates)
+        case "getSSHCacheInfo":
+            return try ok(SSHCacheInfo())
+        case "getSyncOverview":
+            return try ok(SyncOverview(localDeviceLabel: "iPhone"))
+        default:
+            return "{\"ok\":true,\"data\":null}"
+        }
+    }
+    #endif
+}
