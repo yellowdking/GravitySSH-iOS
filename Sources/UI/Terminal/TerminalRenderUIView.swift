@@ -1,0 +1,450 @@
+import Combine
+import CoreText
+import SwiftUI
+import UIKit
+
+final class TerminalCanvasUIView: TerminalKeyResponderView {
+    static let padX: CGFloat = 6
+    static let padY: CGFloat = 4
+
+    weak var controller: TerminalSessionController? {
+        didSet { if controller !== oldValue { bindController() } }
+    }
+    var touchMode: TouchCursorMode = .auto
+    var touchSensitivity: TouchSensitivity = .standard {
+        didSet { touchEngine.sensitivity = touchSensitivity }
+    }
+    var touchInertiaEnabled: Bool = true
+    var onGridResize: ((Int, Int) -> Void)?
+    var onFontSizeChanged: ((CGFloat) -> Void)?
+    var onFontSizeCommitted: ((Int) -> Void)?
+    var onCanvasMetricsChanged: ((CGFloat, CGFloat, CGSize) -> Void)?
+
+    private var fontSet = CoreTextFontSet(size: 14)
+    private var lastGridCols = 0
+    private var lastGridRows = 0
+    private var lastReportedSize = CGSize.zero
+    private var cancellables = Set<AnyCancellable>()
+    private let touchEngine = TouchCursorEngine(sensitivity: .standard)
+    private let selectionHaptic = UISelectionFeedbackGenerator()
+    private var flingWorkItems: [DispatchWorkItem] = []
+    private var tapFlashCell: (row: Int, col: Int)?
+    private var tapFlashWorkItem: DispatchWorkItem?
+    private var draggingHandle: SelectionHandle = .none
+    private var lastPanPoint = CGPoint.zero
+    private var lastPanTimestamp: TimeInterval = 0
+    private var scrollPixelAccum: CGFloat = 0
+    private var pinchBaseFontSize: CGFloat = 14
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = true
+        backgroundColor = AgPalette.uiBg
+        contentMode = .redraw
+        setupGestures()
+        onMarkedTextChanged = { [weak self] in self?.setNeedsDisplay() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setFontSize(_ size: CGFloat) {
+        let clamped = min(22, max(10, size))
+        guard abs(clamped - fontSet.fontSize) >= 0.2 else { return }
+        fontSet = CoreTextFontSet(size: clamped)
+        recalculateGridIfNeeded(force: true)
+        setNeedsDisplay()
+    }
+
+    private func bindController() {
+        cancellables.removeAll()
+        cancelFling()
+        guard let ctrl = controller else { setNeedsDisplay(); return }
+        Publishers.Merge4(
+            ctrl.$frameVersion.map { _ in () }.eraseToAnyPublisher(),
+            ctrl.$selection.map { _ in () }.eraseToAnyPublisher(),
+            ctrl.$searchMatches.map { _ in () }.eraseToAnyPublisher(),
+            ctrl.$activeSearchMatchIndex.map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _ in self?.setNeedsDisplay() }
+        .store(in: &cancellables)
+        recalculateGridIfNeeded(force: true)
+        setNeedsDisplay()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        recalculateGridIfNeeded(force: false)
+    }
+
+    private func recalculateGridIfNeeded(force: Bool) {
+        guard bounds.width > 20, bounds.height > 20 else { return }
+        let cols = max(20, Int(floor(max(20, bounds.width - Self.padX * 2) / fontSet.cellWidth)))
+        let rows = max(5, Int(floor(max(20, bounds.height - Self.padY * 2) / fontSet.cellHeight)))
+        if force || cols != lastGridCols || rows != lastGridRows {
+            lastGridCols = cols; lastGridRows = rows
+            onGridResize?(cols, rows)
+        }
+        if force || bounds.size != lastReportedSize {
+            lastReportedSize = bounds.size
+            onCanvasMetricsChanged?(fontSet.cellWidth, fontSet.cellHeight, bounds.size)
+        }
+    }
+
+    // MARK: - CoreText 3-Pass Renderer
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.setFillColor(AgPalette.uiBg.cgColor)
+        ctx.fill(bounds)
+        guard let ctrl = controller else { return }
+
+        let snap = ctrl.snapshot
+        let cellW = fontSet.cellWidth
+        let cellH = fontSet.cellHeight
+        let px = Self.padX
+        let py = Self.padY
+        cursorScreenRect = CGRect(x: px + CGFloat(snap.cursorCol) * cellW, y: py + CGFloat(snap.cursorRow) * cellH, width: cellW, height: cellH)
+
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
+
+        var runGlyphs: [CGGlyph] = []
+        var runPositions: [CGPoint] = []
+        runGlyphs.reserveCapacity(128)
+        runPositions.reserveCapacity(128)
+
+        for r in 0..<snap.lines.count {
+            let rowTop = py + CGFloat(r) * cellH
+            if rowTop >= bounds.height { break }
+            let row = snap.lines[r]
+            let rowCount = row.count
+            let baselineY = rowTop + fontSet.ascent + 1.0
+
+            // Pass 1: Coalesced Cell Backgrounds
+            var bgActive = false, bgARGB: UInt32 = 0, bgStart = 0, bgEnd = 0
+            for c in 0..<rowCount {
+                if px + CGFloat(c) * cellW >= bounds.width { break }
+                let cell = row[c]
+                if cell.isContinuation { continue }
+                let span = cell.isWide ? 2 : 1
+                let cellBg = cell.effectiveBG
+                if cellBg != TerminalColors.defaultBG {
+                    if bgActive && cellBg == bgARGB && c == bgEnd {
+                        bgEnd = c + span
+                    } else {
+                        if bgActive { fillARGBRect(ctx, argb: bgARGB, x: px + CGFloat(bgStart) * cellW, y: rowTop, w: CGFloat(bgEnd - bgStart) * cellW + 0.5, h: cellH + 0.5) }
+                        bgActive = true; bgARGB = cellBg; bgStart = c; bgEnd = c + span
+                    }
+                } else if bgActive {
+                    fillARGBRect(ctx, argb: bgARGB, x: px + CGFloat(bgStart) * cellW, y: rowTop, w: CGFloat(bgEnd - bgStart) * cellW + 0.5, h: cellH + 0.5)
+                    bgActive = false
+                }
+            }
+            if bgActive {
+                fillARGBRect(ctx, argb: bgARGB, x: px + CGFloat(bgStart) * cellW, y: rowTop, w: CGFloat(bgEnd - bgStart) * cellW + 0.5, h: cellH + 0.5)
+            }
+
+            // Pass 2: Coalesced Menlo Glyph Runs + PingFang SC / CJK Fallback
+            var activeFg: UInt32 = 0, activeBold = false, activeDim = false
+            func flushGlyphRun() {
+                guard !runGlyphs.isEmpty else { return }
+                let ctFont = activeBold ? fontSet.boldFont : fontSet.regularFont
+                ctx.setFillColor(uiColorFromARGB(activeFg, alphaScale: activeDim ? 0.62 : 1.0).cgColor)
+                CTFontDrawGlyphs(ctFont, runGlyphs, runPositions, runGlyphs.count, ctx)
+                runGlyphs.removeAll(keepingCapacity: true)
+                runPositions.removeAll(keepingCapacity: true)
+            }
+
+            for c in 0..<rowCount {
+                let x = px + CGFloat(c) * cellW
+                if x >= bounds.width { break }
+                let cell = row[c]
+                if cell.isContinuation { continue }
+                if cell.isBlank { flushGlyphRun(); continue }
+
+                let fg = cell.effectiveFG
+                let ctFont = cell.bold ? fontSet.boldFont : fontSet.regularFont
+                var singleGlyph: CGGlyph = 0
+                var canBatch = false
+                if !cell.isWide && (cell.combining?.isEmpty != false) && cell.codePoint >= 0x20 && cell.codePoint <= 0xFFFF {
+                    var uni = UniChar(cell.codePoint)
+                    canBatch = CTFontGetGlyphsForCharacters(ctFont, &uni, &singleGlyph, 1) && singleGlyph != 0
+                }
+                if canBatch {
+                    if !runGlyphs.isEmpty && (fg != activeFg || cell.bold != activeBold || cell.dim != activeDim) { flushGlyphRun() }
+                    activeFg = fg; activeBold = cell.bold; activeDim = cell.dim
+                    runGlyphs.append(singleGlyph)
+                    runPositions.append(CGPoint(x: x, y: baselineY))
+                } else {
+                    flushGlyphRun()
+                    drawFallbackCell(ctx, cell: cell, fg: fg, x: x, baselineY: baselineY, maxWidth: cellW * (cell.isWide ? 2.0 : 1.0))
+                }
+            }
+            flushGlyphRun()
+
+            // Pass 3a: Coalesced Underlines
+            var ulActive = false, ulColor: UInt32 = 0, ulStart = 0, ulEnd = 0
+            let ulY = rowTop + cellH - 1.5
+            for c in 0..<rowCount {
+                if px + CGFloat(c) * cellW >= bounds.width { break }
+                let cell = row[c]
+                if cell.isContinuation { continue }
+                let span = cell.isWide ? 2 : 1
+                if cell.underline {
+                    let fg = cell.effectiveFG
+                    if ulActive && fg == ulColor && c == ulEnd {
+                        ulEnd = c + span
+                    } else {
+                        if ulActive { strokeARGBLine(ctx, argb: ulColor, x1: px + CGFloat(ulStart) * cellW, x2: px + CGFloat(ulEnd) * cellW, y: ulY) }
+                        ulActive = true; ulColor = fg; ulStart = c; ulEnd = c + span
+                    }
+                } else if ulActive {
+                    strokeARGBLine(ctx, argb: ulColor, x1: px + CGFloat(ulStart) * cellW, x2: px + CGFloat(ulEnd) * cellW, y: ulY)
+                    ulActive = false
+                }
+            }
+            if ulActive { strokeARGBLine(ctx, argb: ulColor, x1: px + CGFloat(ulStart) * cellW, x2: px + CGFloat(ulEnd) * cellW, y: ulY) }
+        }
+
+        TerminalCGOverlayPainter.drawOverlays(
+            ctx: ctx,
+            bounds: bounds,
+            ctrl: ctrl,
+            snap: snap,
+            fontSet: fontSet,
+            markedBuffer: markedBuffer,
+            isFocused: isFirstResponder,
+            tapFlashCell: tapFlashCell,
+            px: px,
+            py: py
+        )
+        ctx.restoreGState()
+    }
+
+    private func drawFallbackCell(_ ctx: CGContext, cell: TerminalCell, fg: UInt32, x: CGFloat, baselineY: CGFloat, maxWidth: CGFloat) {
+        let str = cell.displayString()
+        guard !str.isEmpty else { return }
+        let baseFont = cell.bold ? fontSet.cjkBoldFont : fontSet.cjkRegularFont
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): baseFont,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): uiColorFromARGB(fg, alphaScale: cell.dim ? 0.6 : 1.0).cgColor
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: str, attributes: attrs) as CFAttributedString)
+        let adv = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        ctx.saveGState()
+        if adv > maxWidth * 1.04 && adv > 1 {
+            ctx.textPosition = CGPoint(x: x, y: baselineY)
+            ctx.textMatrix = CGAffineTransform(scaleX: maxWidth / adv, y: -1.0)
+        } else {
+            ctx.textPosition = CGPoint(x: x + (cell.isWide ? max(0, (maxWidth - adv) * 0.5) : 0), y: baselineY)
+            ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
+        }
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    private func fillARGBRect(_ ctx: CGContext, argb: UInt32, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) {
+        ctx.setFillColor(uiColorFromARGB(argb, alphaScale: 1.0).cgColor)
+        ctx.fill(CGRect(x: x, y: y, width: w, height: h))
+    }
+
+    private func strokeARGBLine(_ ctx: CGContext, argb: UInt32, x1: CGFloat, x2: CGFloat, y: CGFloat) {
+        ctx.setStrokeColor(uiColorFromARGB(argb, alphaScale: 1.0).cgColor)
+        ctx.setLineWidth(1.4)
+        ctx.move(to: CGPoint(x: x1, y: y))
+        ctx.addLine(to: CGPoint(x: x2, y: y))
+        ctx.strokePath()
+    }
+
+    private func uiColorFromARGB(_ argb: UInt32, alphaScale: CGFloat) -> UIColor {
+        let c = TerminalColors.components(argb)
+        return UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a * alphaScale)
+    }
+
+    // MARK: - Touch, Selection, Pinch, and TouchCursorEngine Gestures
+
+    private func setupGestures() {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.38
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        [tap, longPress, pan, pinch].forEach(addGestureRecognizer)
+    }
+
+    private func pointToCell(_ pt: CGPoint, snap: RenderSnapshot) -> CellPos {
+        let c = Int(floor((pt.x - Self.padX) / fontSet.cellWidth))
+        let r = Int(floor((pt.y - Self.padY) / fontSet.cellHeight))
+        return CellPos(row: min(max(0, r), max(0, snap.rows - 1)), col: min(max(0, c), max(0, snap.cols - 1)))
+    }
+
+    @objc private func handleTap(_ gr: UITapGestureRecognizer) {
+        guard gr.state == .ended else { return }
+        cancelFling()
+        _ = becomeFirstResponder()
+        guard let ctrl = controller else { return }
+        if ctrl.selection != nil { ctrl.selection = nil; return }
+
+        let snap = ctrl.snapshot
+        let pos = pointToCell(gr.location(in: self), snap: snap)
+        let cursorModeActive = touchMode == .cursor || (touchMode == .auto && snap.altScreen)
+        if snap.altScreen && ctrl.buffer.mouseTrackingEnabled && ctrl.buffer.sgrMouseMode {
+            selectionHaptic.selectionChanged()
+            _ = ctrl.sendSgrMouseTap(col0Based: pos.col, row0Based: pos.row)
+            flashCell(row: pos.row, col: pos.col)
+        } else if cursorModeActive && snap.altScreen {
+            let steps = touchEngine.computeTapToCursorSteps(
+                cursorRow: snap.cursorRow, cursorCol: snap.cursorCol,
+                targetRow: pos.row, targetCol: pos.col,
+                screenRows: snap.rows, screenCols: snap.cols
+            )
+            if !steps.isEmpty {
+                selectionHaptic.selectionChanged()
+                for step in steps { _ = ctrl.sendArrow(step.dir, repeat: step.count) }
+                flashCell(row: pos.row, col: pos.col)
+            }
+        }
+    }
+
+    @objc private func handleLongPress(_ gr: UILongPressGestureRecognizer) {
+        guard gr.state == .began, let ctrl = controller else { return }
+        cancelFling()
+        let snap = ctrl.snapshot
+        let pos = pointToCell(gr.location(in: self), snap: snap)
+        ctrl.selection = TerminalSelectionHelper.selectWordAt(snapshot: snap, row: pos.row, col: pos.col)
+        selectionHaptic.selectionChanged()
+    }
+
+    @objc private func handlePan(_ gr: UIPanGestureRecognizer) {
+        guard let ctrl = controller else { return }
+        let snap = ctrl.snapshot
+        let loc = gr.location(in: self)
+        let now = CACurrentMediaTime()
+
+        switch gr.state {
+        case .began:
+            cancelFling()
+            selectionHaptic.prepare()
+            lastPanPoint = loc; lastPanTimestamp = now; scrollPixelAccum = 0
+            touchEngine.reset()
+            draggingHandle = ctrl.selection.map {
+                TerminalSelectionHelper.hitTestHandle(
+                    x: loc.x, y: loc.y, selection: $0,
+                    cellW: fontSet.cellWidth, cellH: fontSet.cellHeight,
+                    padX: Self.padX, padY: Self.padY, radiusPt: 26
+                )
+            } ?? .none
+
+        case .changed:
+            let dx = loc.x - lastPanPoint.x, dy = loc.y - lastPanPoint.y
+            let dt = max(0.004, now - lastPanTimestamp)
+            lastPanPoint = loc; lastPanTimestamp = now
+
+            if draggingHandle != .none, let sel = ctrl.selection {
+                let target = pointToCell(loc, snap: snap)
+                let nextSel = draggingHandle == .start
+                    ? TextSelection(anchor: sel.end, focus: target)
+                    : TextSelection(anchor: sel.start, focus: target)
+                if nextSel != sel {
+                    ctrl.selection = nextSel
+                    selectionHaptic.selectionChanged()
+                }
+                return
+            }
+
+            if touchMode == .cursor || (touchMode == .auto && snap.altScreen) {
+                if snap.scrollOffset > 0 { ctrl.scrollToBottom() }
+                let drag = touchEngine.onDragDelta(
+                    dxPt: dx, dyPt: dy, dtSec: dt,
+                    cellWidthPt: fontSet.cellWidth, cellHeightPt: fontSet.cellHeight, axisLock: true
+                )
+                ctrl.updateVelocityBadge(drag.velocity)
+                if !drag.steps.isEmpty {
+                    selectionHaptic.selectionChanged()
+                    for step in drag.steps { _ = ctrl.sendArrow(step.dir, repeat: step.count) }
+                }
+            } else {
+                scrollPixelAccum += dy
+                let linesDelta = Int(scrollPixelAccum / fontSet.cellHeight)
+                if linesDelta != 0 {
+                    scrollPixelAccum -= CGFloat(linesDelta) * fontSet.cellHeight
+                    if snap.altScreen && ctrl.buffer.mouseTrackingEnabled {
+                        let cell = pointToCell(loc, snap: snap)
+                        for _ in 0..<min(8, abs(linesDelta)) {
+                            _ = ctrl.sendSgrMouseWheel(up: linesDelta > 0, col0Based: cell.col, row0Based: cell.row)
+                        }
+                    } else {
+                        ctrl.scrollByLines(linesDelta)
+                    }
+                }
+            }
+
+        case .ended, .cancelled:
+            if draggingHandle != .none { draggingHandle = .none; return }
+            let useCursor = touchMode == .cursor || (touchMode == .auto && snap.altScreen)
+            if useCursor && touchInertiaEnabled && gr.state == .ended {
+                let vel = gr.velocity(in: self)
+                scheduleFlingPulses(touchEngine.computeFlingSchedule(
+                    vxPtPerSec: vel.x, vyPtPerSec: vel.y,
+                    cellWidthPt: fontSet.cellWidth, cellHeightPt: fontSet.cellHeight
+                ))
+            }
+
+        default: break
+        }
+    }
+
+    @objc private func handlePinch(_ gr: UIPinchGestureRecognizer) {
+        switch gr.state {
+        case .began:
+            pinchBaseFontSize = fontSet.fontSize
+        case .changed:
+            let next = min(22, max(10, round(pinchBaseFontSize * gr.scale)))
+            if next != fontSet.fontSize {
+                setFontSize(next)
+                onFontSizeChanged?(next)
+                selectionHaptic.selectionChanged()
+            }
+        case .ended, .cancelled:
+            onFontSizeCommitted?(Int(round(fontSet.fontSize)))
+        default: break
+        }
+    }
+
+    private func scheduleFlingPulses(_ pulses: [FlingPulse]) {
+        cancelFling()
+        var cumulativeMs = 0
+        for pulse in pulses {
+            cumulativeMs += Int(pulse.delayMs)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let ctrl = self.controller else { return }
+                self.selectionHaptic.selectionChanged()
+                _ = ctrl.sendArrow(pulse.step.dir, repeat: pulse.step.count)
+            }
+            flingWorkItems.append(work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(cumulativeMs), execute: work)
+        }
+    }
+
+    private func cancelFling() {
+        flingWorkItems.forEach { $0.cancel() }
+        flingWorkItems.removeAll()
+    }
+
+    private func flashCell(row: Int, col: Int) {
+        tapFlashWorkItem?.cancel()
+        tapFlashCell = (row, col)
+        setNeedsDisplay()
+        let work = DispatchWorkItem { [weak self] in
+            self?.tapFlashCell = nil
+            self?.setNeedsDisplay()
+        }
+        tapFlashWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+    }
+}
