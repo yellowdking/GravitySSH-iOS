@@ -8,6 +8,8 @@ struct CoreTextFontSet {
     let boldFont: CTFont
     let cjkRegularFont: CTFont
     let cjkBoldFont: CTFont
+    let regularASCIIGlyphs: [CGGlyph]
+    let boldASCIIGlyphs: [CGGlyph]
     let cellWidth: CGFloat
     let cellHeight: CGFloat
     let ascent: CGFloat
@@ -16,15 +18,23 @@ struct CoreTextFontSet {
         let clamped = min(22, max(10, size))
         self.fontSize = clamped
         let reg = CTFontCreateWithName("Menlo-Regular" as CFString, clamped, nil)
+        let bld = CTFontCreateWithName("Menlo-Bold" as CFString, clamped, nil)
         self.regularFont = reg
-        self.boldFont = CTFontCreateWithName("Menlo-Bold" as CFString, clamped, nil)
+        self.boldFont = bld
         self.cjkRegularFont = CTFontCreateWithName("PingFangSC-Regular" as CFString, clamped, nil)
         self.cjkBoldFont = CTFontCreateWithName("PingFangSC-Semibold" as CFString, clamped, nil)
 
-        var ch: UniChar = 0x4D
-        var glyph: CGGlyph = 0
+        let asciiChars: [UniChar] = (0x20...0x7E).map { UniChar($0) }
+        let asciiCount = asciiChars.count
+        var regGlyphs = [CGGlyph](repeating: 0, count: asciiCount)
+        var bldGlyphs = [CGGlyph](repeating: 0, count: asciiCount)
+        _ = CTFontGetGlyphsForCharacters(reg, asciiChars, &regGlyphs, asciiCount)
+        _ = CTFontGetGlyphsForCharacters(bld, asciiChars, &bldGlyphs, asciiCount)
+        self.regularASCIIGlyphs = regGlyphs
+        self.boldASCIIGlyphs = bldGlyphs
+
+        var glyph = regGlyphs[0x4D - 0x20]
         var advance = CGSize.zero
-        _ = CTFontGetGlyphsForCharacters(reg, &ch, &glyph, 1)
         let adv = CTFontGetAdvancesForGlyphs(reg, .horizontal, &glyph, &advance, 1)
         self.cellWidth = max(6, CGFloat(adv > 0 ? adv : Double(clamped * 0.6)))
         let asc = CTFontGetAscent(reg)
@@ -57,6 +67,7 @@ final class TerminalTextRange: UITextRange {
 class TerminalKeyResponderView: UIView, UITextInput {
     var onCommitText: ((String) -> Void)?
     var onSendRawSequence: ((String) -> Void)?
+    var onSendSpecialKey: ((TerminalSpecialKey) -> Void)?
     var onHardwareArrow: ((CursorDir, Bool, Bool) -> Void)?
     var onCopyShortcut: (() -> Void)?
     var onPasteShortcut: (() -> Void)?
@@ -81,6 +92,13 @@ class TerminalKeyResponderView: UIView, UITextInput {
     var keyboardType: UIKeyboardType = .default
     var keyboardAppearance: UIKeyboardAppearance = .dark
     var returnKeyType: UIReturnKeyType = .default
+
+    func setPreferASCIIKeyboard(_ preferASCII: Bool) {
+        let target: UIKeyboardType = preferASCII ? .asciiCapable : .default
+        guard keyboardType != target else { return }
+        keyboardType = target
+        if isFirstResponder { reloadInputViews() }
+    }
 
     private lazy var cachedKeyCommands: [UIKeyCommand] = buildHardwareKeyCommands()
 
@@ -126,7 +144,8 @@ class TerminalKeyResponderView: UIView, UITextInput {
             onMarkedTextChanged?()
             return
         }
-        onSendRawSequence?("\u{7F}")
+        if let onSendSpecialKey { onSendSpecialKey(.backspace) }
+        else { onSendRawSequence?("\u{7F}") }
     }
 
     // MARK: - UITextInput (Chinese / CJK Marked Text)
@@ -281,13 +300,13 @@ class TerminalKeyResponderView: UIView, UITextInput {
         return cmds
     }
 
-    @objc private func handleEscKey() { onSendRawSequence?("\u{1B}") }
-    @objc private func handleTabKey() { onSendRawSequence?("\t") }
+    @objc private func handleEscKey() { onSendSpecialKey?(.esc) }
+    @objc private func handleTabKey() { onSendSpecialKey?(.tab) }
     @objc private func handleBackTabKey() { onSendRawSequence?("\u{1B}[Z") }
-    @objc private func handleHomeKey() { onSendRawSequence?("\u{1B}[H") }
-    @objc private func handleEndKey() { onSendRawSequence?("\u{1B}[F") }
-    @objc private func handlePageUpKey() { onSendRawSequence?("\u{1B}[5~") }
-    @objc private func handlePageDownKey() { onSendRawSequence?("\u{1B}[6~") }
+    @objc private func handleHomeKey() { onSendSpecialKey?(.home) }
+    @objc private func handleEndKey() { onSendSpecialKey?(.end) }
+    @objc private func handlePageUpKey() { onSendSpecialKey?(.pageUp) }
+    @objc private func handlePageDownKey() { onSendSpecialKey?(.pageDown) }
     @objc private func handleCmdCopy() { onCopyShortcut?() }
     @objc private func handleCmdPaste() { onPasteShortcut?() }
     @objc private func handleCmdFind() { onSearchShortcut?() }
@@ -327,6 +346,7 @@ class TerminalKeyResponderView: UIView, UITextInput {
 struct TerminalRenderRepresentable: UIViewRepresentable {
     @ObservedObject var controller: TerminalSessionController
     let fontSize: CGFloat
+    let autoSwitchEnglishIme: Bool
     let touchMode: TouchCursorMode
     let touchSensitivity: TouchSensitivity
     let touchInertiaEnabled: Bool
@@ -341,6 +361,7 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> TerminalCanvasUIView {
         let view = TerminalCanvasUIView(frame: .zero)
+        view.setPreferASCIIKeyboard(autoSwitchEnglishIme)
         wireCallbacks(view)
         view.controller = controller
         view.setFontSize(fontSize)
@@ -350,6 +371,7 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: TerminalCanvasUIView, context: Context) {
         wireCallbacks(uiView)
         if uiView.controller !== controller { uiView.controller = controller }
+        uiView.setPreferASCIIKeyboard(autoSwitchEnglishIme)
         uiView.touchMode = touchMode
         uiView.touchSensitivity = touchSensitivity
         uiView.touchInertiaEnabled = touchInertiaEnabled
@@ -370,7 +392,11 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
         }
         view.onSendRawSequence = { seq in
             ctrl.selection = nil
-            ctrl.sendText(seq)
+            ctrl.sendRawString(seq)
+        }
+        view.onSendSpecialKey = { key in
+            ctrl.selection = nil
+            ctrl.sendKey(key)
         }
         view.onHardwareArrow = { dir, hwCtrl, hwAlt in
             ctrl.selection = nil
