@@ -2,6 +2,7 @@ package sshclient
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,12 @@ import (
 
 type EventSink interface {
 	Emit(eventName string, data ...any)
+}
+
+// TerminalDataSink is an optional fast-path interface implemented by EventSink
+// to receive raw PTY bytes directly without intermediate Base64 encode/decode churn.
+type TerminalDataSink interface {
+	EmitTerminalData(sessionID string, chunk []byte)
 }
 
 type dirCacheEntry struct {
@@ -75,6 +82,7 @@ type sessionState struct {
 	hasGPU                bool
 	metricsInFlight       atomic.Bool
 	keepAliveInFlight     atomic.Bool
+	keepAliveStartedAt    atomic.Int64
 	rttProbeInFlight      atomic.Bool
 	sshSameFSChecked      bool
 	sshSameFS             bool
@@ -104,6 +112,20 @@ func (m *Manager) emit(event string, payload any) {
 	if m.events != nil {
 		m.events.Emit(event, payload)
 	}
+}
+
+func (m *Manager) emitTerminalData(sessionID string, chunk []byte) {
+	if len(chunk) == 0 || m.events == nil {
+		return
+	}
+	if tds, ok := m.events.(TerminalDataSink); ok {
+		tds.EmitTerminalData(sessionID, chunk)
+		return
+	}
+	m.events.Emit("terminal:data", map[string]string{
+		"sessionId": sessionID,
+		"data":      base64.StdEncoding.EncodeToString(chunk),
+	})
 }
 
 func (m *Manager) emitTransfer(p models.TransferProgress) {
@@ -170,9 +192,6 @@ func (m *Manager) TestConnection(ctx context.Context, req models.ServerSaveReque
 	defer res.Close()
 
 	elapsed := time.Since(start).Round(time.Millisecond)
-	if res.ViaSummary != "" {
-		return fmt.Sprintf("已连通 %s · %s → %s", elapsed, res.ViaSummary, cfg.Host), nil
-	}
 	return fmt.Sprintf("已连通 %s", elapsed), nil
 }
 
