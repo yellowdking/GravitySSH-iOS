@@ -19,7 +19,24 @@ func (e *coreEngine) cancelAllSyncOnLock() {
 	}
 }
 
+func (e *coreEngine) clearStagedSyncPreview(previewID string) {
+	id := strings.TrimSpace(previewID)
+	if id == "" {
+		return
+	}
+	e.mu.RLock()
+	scCache := e.syncCache
+	e.mu.RUnlock()
+	if scCache != nil {
+		scCache.clear(id)
+	}
+}
+
 func (e *coreEngine) buildSyncPreview(bundle models.SyncBundle) models.SyncReceivePreview {
+	if _, err := e.unlockedStore(); err != nil {
+		zeroSyncBundle(&bundle)
+		return models.SyncReceivePreview{}
+	}
 	e.mu.RLock()
 	scCache := e.syncCache
 	e.mu.RUnlock()
