@@ -272,3 +272,4 @@ func resolveRemoteDir(dir, curDir, homeDir string) string {
 	}
 	return cleanAbsPath(d)
 }
+
