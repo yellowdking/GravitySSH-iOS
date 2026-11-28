@@ -228,3 +228,55 @@ func TestEventQueueCoalescesTerminalChunksUpTo32KiBAndPreservesOrdering(t *testi
 		t.Fatalf("event ordering broken across session:status: %+v", batch)
 	}
 }
+
+func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.T) {
+	eng := newCoreEngine()
+	t.Cleanup(eng.teardownExisting)
+
+	dataDir := filepath.Join(t.TempDir(), "AppSupport")
+	tempDir := filepath.Join(t.TempDir(), "tmp")
+	keyHex := newTestDeviceKeyHex(t)
+	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "1.1.0", keyHex); !strings.Contains(raw, `"ok":true`) {
+		t.Fatalf("Init failed: %s", raw)
+	}
+
+	// 1. EmitTerminalData fast-path & session:cwd forwarding contract
+	eng.EmitTerminalData("sess-cwd-1", []byte("PROMPT$ "))
+	eng.Emit("session:cwd", map[string]string{
+		"sessionId": "sess-cwd-1",
+		"path":      "/var/www/app",
+	})
+	rawEv := eng.WaitEvents(50, 16)
+	var batch []CoreEventEnvelope
+	if err := json.Unmarshal([]byte(rawEv), &batch); err != nil {
+		t.Fatalf("unmarshal events: %v", err)
+	}
+	if len(batch) != 2 {
+		t.Fatalf("expected 2 events (terminal:data, session:cwd), got %d: %s", len(batch), rawEv)
+	}
+	if batch[0].Type != "terminal:data" || batch[0].SessionID != "sess-cwd-1" {
+		t.Fatalf("unexpected terminal:data envelope: %+v", batch[0])
+	}
+	if batch[1].Type != "session:cwd" || batch[1].SessionID != "sess-cwd-1" || batch[1].Path != "/var/www/app" {
+		t.Fatalf("unexpected session:cwd envelope: %+v", batch[1])
+	}
+
+	// 2. deploySSHKey accepts { keyId, serverIds, newPort } and rejects invalid port
+	keyMeta := callRPC[models.SSHKeyMeta](t, eng, "generateSSHKey", `{
+		"name":"Deploy-Ed","algorithm":"ed25519","passphrase":"","comment":"ios"
+	}`)
+	badPortResp := eng.CallJSON("deploySSHKey", `{"keyId":"`+keyMeta.ID+`","serverIds":["s1"],"newPort":99999}`)
+	if !strings.Contains(badPortResp, `"ok":false`) || !strings.Contains(badPortResp, "1-65535") {
+		t.Fatalf("expected invalid newPort error from deploySSHKey, got %s", badPortResp)
+	}
+
+	// 3. buildSyncPreview must refuse caching plaintext bundles while vault is locked
+	_ = callRPC[bool](t, eng, "lockVault", `{}`)
+	pv := eng.buildSyncPreview(models.SyncBundle{
+		SchemaVersion: 1,
+		Servers:       []models.ServerConfig{{ID: "s1", Host: "10.0.0.1", Password: "secret"}},
+	})
+	if pv.PreviewID != "" {
+		t.Fatalf("expected buildSyncPreview to reject caching while vault is locked, got %+v", pv)
+	}
+}
