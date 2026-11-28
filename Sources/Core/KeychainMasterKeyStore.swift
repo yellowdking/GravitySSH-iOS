@@ -69,7 +69,7 @@ final class KeychainMasterKeyStore: @unchecked Sendable {
         }
 
         var randomBytes = [UInt8](repeating: 0, count: 32)
-        let rngStatus = SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes)
+        let rngStatus = SecRandomCopyBytes(kSecRandomDefault, 32, &randomBytes)
         guard rngStatus == errSecSuccess else {
             throw NSError(
                 domain: "KeychainMasterKeyStore",
@@ -128,7 +128,7 @@ final class KeychainMasterKeyStore: @unchecked Sendable {
             return existing
         }
         var bytes = [UInt8](repeating: 0, count: 32)
-        let st = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let st = SecRandomCopyBytes(kSecRandomDefault, 32, &bytes)
         guard st == errSecSuccess else {
             throw NSError(
                 domain: "KeychainMasterKeyStore",
@@ -164,22 +164,58 @@ final class KeychainMasterKeyStore: @unchecked Sendable {
         return BiometricCapability(available: canEval, title: title)
     }
 
-    func evaluateBiometrics(reason: String = "解锁保险库") async throws -> Bool {
+    func canEvaluateDeviceOwnerAuth() -> Bool {
+        let context = LAContext()
+        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+    }
+
+    func evaluateBiometrics(reason: String = "解锁保险库", allowPasscodeFallback: Bool = false) async throws -> Bool {
         let context = LAContext()
         context.localizedCancelTitle = "取消"
         var authError: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) else {
-            let msg = authError?.localizedDescription ?? "当前设备不可用生物识别"
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) {
+            do {
+                return try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            } catch let laErr as LAError {
+                switch laErr.code {
+                case .userCancel, .systemCancel, .appCancel:
+                    throw BiometricAuthError.cancelled
+                case .userFallback, .biometryLockout, .biometryNotAvailable:
+                    if allowPasscodeFallback {
+                        return try await evaluateDevicePasscode(reason: reason)
+                    }
+                    if laErr.code == .userFallback {
+                        throw BiometricAuthError.cancelled
+                    }
+                    throw BiometricAuthError.failed("验证次数过多，请先验证系统锁屏密码")
+                default:
+                    throw BiometricAuthError.failed("验证未通过")
+                }
+            } catch {
+                throw BiometricAuthError.failed(error.localizedDescription)
+            }
+        }
+        if allowPasscodeFallback {
+            return try await evaluateDevicePasscode(reason: reason)
+        }
+        let msg = authError?.localizedDescription ?? "当前设备不可用生物识别"
+        throw BiometricAuthError.unavailable(msg)
+    }
+
+    private func evaluateDevicePasscode(reason: String) async throws -> Bool {
+        let fallbackContext = LAContext()
+        fallbackContext.localizedCancelTitle = "取消"
+        var passcodeErr: NSError?
+        guard fallbackContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: &passcodeErr) else {
+            let msg = passcodeErr?.localizedDescription ?? "当前设备未设置锁屏密码"
             throw BiometricAuthError.unavailable(msg)
         }
         do {
-            return try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            return try await fallbackContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         } catch let laErr as LAError {
             switch laErr.code {
             case .userCancel, .systemCancel, .appCancel, .userFallback:
                 throw BiometricAuthError.cancelled
-            case .biometryLockout:
-                throw BiometricAuthError.failed("验证次数过多，请先验证系统锁屏密码")
             default:
                 throw BiometricAuthError.failed("验证未通过")
             }
@@ -251,7 +287,7 @@ final class KeychainMasterKeyStore: @unchecked Sendable {
                     continuation.resume(returning: password)
                     return
                 }
-                if status == errSecItemNotFound || status == errSecAuthFailed {
+                if status == errSecItemNotFound {
                     let deleteQuery: [String: Any] = [
                         kSecClass as String: kSecClassGenericPassword,
                         kSecAttrService as String: service,
