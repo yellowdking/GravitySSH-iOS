@@ -385,3 +385,4 @@ func (ks *VaultSyncKeyStore) GetDevice(deviceID string) (*envelope.DeviceCard, e
 	}
 	return nil, nil
 }
+
