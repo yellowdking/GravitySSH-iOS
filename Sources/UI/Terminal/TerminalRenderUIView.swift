@@ -68,8 +68,10 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
             ctrl.$searchMatches.map { _ in () }.eraseToAnyPublisher(),
             ctrl.$activeSearchMatchIndex.map { _ in () }.eraseToAnyPublisher()
         )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in self?.setNeedsDisplay() }
+        .sink { [weak self] _ in
+            if Thread.isMainThread { self?.setNeedsDisplay() }
+            else { DispatchQueue.main.async { self?.setNeedsDisplay() } }
+        }
         .store(in: &cancellables)
         recalculateGridIfNeeded(force: true)
         setNeedsDisplay()
@@ -153,7 +155,8 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
             func flushGlyphRun() {
                 guard !runGlyphs.isEmpty else { return }
                 let ctFont = activeBold ? fontSet.boldFont : fontSet.regularFont
-                ctx.setFillColor(uiColorFromARGB(activeFg, alphaScale: activeDim ? 0.62 : 1.0).cgColor)
+                let c = TerminalColors.components(activeFg)
+                ctx.setFillColor(red: c.r, green: c.g, blue: c.b, alpha: c.a * (activeDim ? 0.62 : 1.0))
                 CTFontDrawGlyphs(ctFont, runGlyphs, runPositions, runGlyphs.count, ctx)
                 runGlyphs.removeAll(keepingCapacity: true)
                 runPositions.removeAll(keepingCapacity: true)
@@ -167,12 +170,19 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                 if cell.isBlank { flushGlyphRun(); continue }
 
                 let fg = cell.effectiveFG
-                let ctFont = cell.bold ? fontSet.boldFont : fontSet.regularFont
                 var singleGlyph: CGGlyph = 0
                 var canBatch = false
-                if !cell.isWide && (cell.combining?.isEmpty != false) && cell.codePoint >= 0x20 && cell.codePoint <= 0xFFFF {
-                    var uni = UniChar(cell.codePoint)
-                    canBatch = CTFontGetGlyphsForCharacters(ctFont, &uni, &singleGlyph, 1) && singleGlyph != 0
+                if !cell.isWide && (cell.combining?.isEmpty != false) {
+                    if cell.codePoint >= 0x20 && cell.codePoint <= 0x7E {
+                        let idx = Int(cell.codePoint - 0x20)
+                        singleGlyph = cell.bold ? fontSet.boldASCIIGlyphs[idx] : fontSet.regularASCIIGlyphs[idx]
+                        canBatch = singleGlyph != 0
+                    } else if cell.codePoint > 0x7E && cell.codePoint <= 0xFFFF {
+                        let ctFont = cell.bold ? fontSet.boldFont : fontSet.regularFont
+                        var uni = UniChar(cell.codePoint)
+                        let found = CTFontGetGlyphsForCharacters(ctFont, &uni, &singleGlyph, 1)
+                        canBatch = found && singleGlyph != 0
+                    }
                 }
                 if canBatch {
                     if !runGlyphs.isEmpty && (fg != activeFg || cell.bold != activeBold || cell.dim != activeDim) { flushGlyphRun() }
@@ -229,9 +239,11 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         let str = cell.displayString()
         guard !str.isEmpty else { return }
         let baseFont = cell.bold ? fontSet.cjkBoldFont : fontSet.cjkRegularFont
+        let comp = TerminalColors.components(fg)
+        let cgColor = CGColor(srgbRed: comp.r, green: comp.g, blue: comp.b, alpha: comp.a * (cell.dim ? 0.6 : 1.0))
         let attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): baseFont,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): uiColorFromARGB(fg, alphaScale: cell.dim ? 0.6 : 1.0).cgColor
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor
         ]
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: str, attributes: attrs) as CFAttributedString)
         let adv = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
@@ -248,21 +260,18 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
     }
 
     private func fillARGBRect(_ ctx: CGContext, argb: UInt32, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) {
-        ctx.setFillColor(uiColorFromARGB(argb, alphaScale: 1.0).cgColor)
+        let c = TerminalColors.components(argb)
+        ctx.setFillColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
         ctx.fill(CGRect(x: x, y: y, width: w, height: h))
     }
 
     private func strokeARGBLine(_ ctx: CGContext, argb: UInt32, x1: CGFloat, x2: CGFloat, y: CGFloat) {
-        ctx.setStrokeColor(uiColorFromARGB(argb, alphaScale: 1.0).cgColor)
+        let c = TerminalColors.components(argb)
+        ctx.setStrokeColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
         ctx.setLineWidth(1.4)
         ctx.move(to: CGPoint(x: x1, y: y))
         ctx.addLine(to: CGPoint(x: x2, y: y))
         ctx.strokePath()
-    }
-
-    private func uiColorFromARGB(_ argb: UInt32, alphaScale: CGFloat) -> UIColor {
-        let c = TerminalColors.components(argb)
-        return UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a * alphaScale)
     }
 
     // MARK: - Touch, Selection, Pinch, and TouchCursorEngine Gestures
@@ -293,7 +302,7 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         let snap = ctrl.snapshot
         let pos = pointToCell(gr.location(in: self), snap: snap)
         let cursorModeActive = touchMode == .cursor || (touchMode == .auto && snap.altScreen)
-        if snap.altScreen && ctrl.buffer.mouseTrackingEnabled && ctrl.buffer.sgrMouseMode {
+        if snap.altScreen && ctrl.isMouseTrackingEnabled() && ctrl.isSgrMouseMode() {
             selectionHaptic.selectionChanged()
             _ = ctrl.sendSgrMouseTap(col0Based: pos.col, row0Based: pos.row)
             flashCell(row: pos.row, col: pos.col)
@@ -373,7 +382,7 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                 let linesDelta = Int(scrollPixelAccum / fontSet.cellHeight)
                 if linesDelta != 0 {
                     scrollPixelAccum -= CGFloat(linesDelta) * fontSet.cellHeight
-                    if snap.altScreen && ctrl.buffer.mouseTrackingEnabled {
+                    if snap.altScreen && ctrl.isMouseTrackingEnabled() {
                         let cell = pointToCell(loc, snap: snap)
                         for _ in 0..<min(8, abs(linesDelta)) {
                             _ = ctrl.sendSgrMouseWheel(up: linesDelta > 0, col0Based: cell.col, row0Based: cell.row)
