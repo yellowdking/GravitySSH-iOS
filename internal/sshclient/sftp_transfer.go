@@ -222,10 +222,19 @@ func (m *Manager) SFTPDownload(sessionID, remotePath, localPath string) error {
 	defer src.Close()
 
 	prog.Total = total
-	dst, err := os.OpenFile(localPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if info, stErr := os.Stat(localPath); stErr == nil && info.IsDir() {
+		return m.emitTransferError(prog, fmt.Errorf("创建本地文件失败: 目标路径是目录"))
+	}
+	perm := os.FileMode(0o644)
+	if info, stErr := os.Lstat(localPath); stErr == nil && info.Mode().IsRegular() {
+		perm = info.Mode().Perm()
+	}
+	dst, err := os.CreateTemp(filepath.Dir(localPath), ".gssh-dl-*.tmp")
 	if err != nil {
 		return m.emitTransferError(prog, fmt.Errorf("创建本地文件失败: %w", err))
 	}
+	tmpPath := dst.Name()
+	_ = dst.Chmod(perm)
 
 	tracker := newProgressTracker(m, &prog, m.SessionStopCh(sessionID))
 	tracker.emitInitial()
@@ -234,9 +243,14 @@ func (m *Manager) SFTPDownload(sessionID, remotePath, localPath string) error {
 	_, cpErr := io.Copy(&progressWriter{w: dst, tracker: tracker}, src)
 	closeErr := dst.Close()
 	if cpErr != nil || closeErr != nil {
-		_ = os.Remove(localPath)
+		_ = os.Remove(tmpPath)
+		return m.finishTransfer(sessionID, usedSC, tracker, cpErr, closeErr, "")
 	}
-	return m.finishTransfer(sessionID, usedSC, tracker, cpErr, closeErr, "")
+	if rErr := renameWithRetry(tmpPath, localPath); rErr != nil {
+		_ = os.Remove(tmpPath)
+		return m.finishTransfer(sessionID, usedSC, tracker, nil, fmt.Errorf("保存本地文件失败: %w", rErr), "")
+	}
+	return m.finishTransfer(sessionID, usedSC, tracker, nil, nil, "")
 }
 
 type progressTracker struct {
