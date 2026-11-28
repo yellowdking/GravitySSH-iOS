@@ -82,7 +82,6 @@ struct SessionTabsStripView: View {
 }
 
 struct TerminalToolbarView: View {
-    let viaSummary: String
     let showSearch: Bool
     let showMonitor: Bool
     let monitorAvailable: Bool
@@ -106,7 +105,9 @@ struct TerminalToolbarView: View {
     let onToggleMoreKeys: () -> Void
     let onToggleCtrl: () -> Void
     let onToggleAlt: () -> Void
-    let onSendSequence: (String) -> Void
+    let onSendKey: (TerminalSpecialKey) -> Void
+    let onSendRawSequence: (String) -> Void
+    let onSendText: (String) -> Void
 
     private var cursorModeEffective: Bool {
         touchMode == .cursor || (touchMode == .auto && isAltScreen)
@@ -147,13 +148,6 @@ struct TerminalToolbarView: View {
                 }
 
                 Spacer(minLength: 4)
-
-                if !viaSummary.isEmpty {
-                    Text(viaSummary)
-                        .font(.system(size: 11))
-                        .foregroundColor(AgPalette.textMuted)
-                        .lineLimit(1)
-                }
 
                 iconButton("arrow.clockwise", tint: AgPalette.textSecondary, action: onReconnect)
                 iconButton("power", tint: AgPalette.red.opacity(0.85), action: onDisconnect)
@@ -210,7 +204,9 @@ struct TerminalToolbarView: View {
                     altActive: altActive,
                     onToggleCtrl: onToggleCtrl,
                     onToggleAlt: onToggleAlt,
-                    onSendSequence: onSendSequence
+                    onSendKey: onSendKey,
+                    onSendRawSequence: onSendRawSequence,
+                    onSendText: onSendText
                 )
             }
         }
