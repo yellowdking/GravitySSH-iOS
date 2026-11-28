@@ -130,7 +130,7 @@ struct SyncReceiveTabView: View {
 
     private var activeReceiveFlow: SyncFlowStatus? {
         guard let flow = vm.activeSyncFlow,
-              flow.purpose == "oneshot",
+              (flow.purpose == "receive" || flow.purpose == "oneshot"),
               (flow.role == "responder" || flow.role == "receiver"),
               ["waiting_peer", "awaiting_sas_confirm", "transferring"].contains(flow.state) else {
             return nil
