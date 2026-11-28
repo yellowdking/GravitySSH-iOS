@@ -54,6 +54,7 @@ func decodePayload(payloadJSON string, dst any) error {
 }
 
 type coreEngine struct {
+	lifecycleMu     sync.Mutex
 	mu              sync.RWMutex
 	initialized     bool
 	dataDir         string
@@ -83,6 +84,7 @@ func newCoreEngine() *coreEngine {
 		shortcutRunners: make(map[string]*sessionShortcutRunner),
 	}
 	e.syncMgr = syncsvc.NewManager(e.handleSyncEvent, e.buildSyncPreview)
+	e.syncMgr.SetPreviewClearer(e.clearStagedSyncPreview)
 	return e
 }
 
@@ -115,8 +117,11 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 		return errJSON(err)
 	}
 
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+
 	// Cleanly tear down any previous engine instance (and restore previous TMPDIR) before re-initializing.
-	e.teardownExisting()
+	e.teardownExistingLocked()
 
 	cleanTemp := strings.TrimSpace(tempDir)
 	var prevTmp string
@@ -157,7 +162,7 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 	}
 	ver := strings.TrimSpace(appVersion)
 	if ver == "" {
-		ver = "1.0.0"
+		ver = "1.1.0"
 	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
@@ -195,6 +200,12 @@ func restoreTmpDirEnv(prev string, hadPrev bool) {
 }
 
 func (e *coreEngine) teardownExisting() {
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+	e.teardownExistingLocked()
+}
+
+func (e *coreEngine) teardownExistingLocked() {
 	e.cancelAllShortcutRuns()
 	if e.syncMgr != nil {
 		e.syncMgr.CloseAllOnLock()
@@ -254,7 +265,7 @@ func (e *coreEngine) getAppVersion() string {
 	if e.appVersion != "" {
 		return e.appVersion
 	}
-	return "1.0.0"
+	return "1.1.0"
 }
 
 func (e *coreEngine) readyDeps() (*vault.Store, *sshclient.Manager, error) {
