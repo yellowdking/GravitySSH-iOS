@@ -40,24 +40,29 @@ type PreviewStager func(bundle models.SyncBundle) models.SyncReceivePreview
 // Manager coordinates synctool-v1 Client instances, two-phase Inbox watching,
 // interactive Mode A pairing/oneshot/direct flows, and instant teardown on LockVault/shutdown.
 type Manager struct {
-	mu      sync.Mutex
-	emit    EventEmitter
-	stageFn PreviewStager
+	mu             sync.Mutex
+	emit           EventEmitter
+	stageFn        PreviewStager
+	clearPreviewFn func(previewID string)
 
 	labelMu      sync.RWMutex
 	defaultLabel string
 
-	activeStore    *vault.Store
-	activeClient   *client.Client
-	activeRelayKey string
-	activeTempDir  string
+	activeStore     *vault.Store
+	activeClient    *client.Client
+	activeRelayKey  string
+	activeTempDir   string
+	retiredClients  []*client.Client
+	retiredTempDirs []string
 
 	certMu     sync.RWMutex
 	certHealth map[string]relayCertHealth
 
-	watchMu     sync.Mutex
-	watchCancel context.CancelFunc
-	watchStore  *vault.Store
+	watchMu        sync.Mutex
+	watchCancel    context.CancelFunc
+	watchStore     *vault.Store
+	watchParentCtx context.Context
+	watchSeq       uint64
 
 	flowMu sync.Mutex
 	flows  map[string]*flowSession
@@ -71,6 +76,28 @@ func NewManager(emit EventEmitter, stageFn PreviewStager) *Manager {
 		defaultLabel: "iPhone",
 		certHealth:   make(map[string]relayCertHealth),
 		flows:        make(map[string]*flowSession),
+	}
+}
+
+// SetPreviewClearer registers an optional callback used to purge a single staged preview on error/cancel.
+func (m *Manager) SetPreviewClearer(fn func(previewID string)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.clearPreviewFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) clearPreview(previewID string) {
+	if m == nil || strings.TrimSpace(previewID) == "" {
+		return
+	}
+	m.mu.Lock()
+	fn := m.clearPreviewFn
+	m.mu.Unlock()
+	if fn != nil {
+		fn(previewID)
 	}
 }
 
@@ -238,18 +265,47 @@ func (m *Manager) resetActiveClient() {
 	m.mu.Lock()
 	oldCli := m.activeClient
 	oldTmp := m.activeTempDir
+	retiredClis := m.retiredClients
+	retiredTmps := m.retiredTempDirs
 	m.activeClient = nil
 	m.activeStore = nil
 	m.activeRelayKey = ""
 	m.activeTempDir = ""
+	m.retiredClients = nil
+	m.retiredTempDirs = nil
 	m.mu.Unlock()
 
 	if oldCli != nil {
 		oldCli.Close()
 	}
+	for _, rc := range retiredClis {
+		if rc != nil {
+			rc.Close()
+		}
+	}
 	if oldTmp != "" {
 		_ = os.RemoveAll(oldTmp)
 	}
+	for _, rt := range retiredTmps {
+		if rt != "" {
+			_ = os.RemoveAll(rt)
+		}
+	}
+}
+
+func (m *Manager) retireClientForLabelChange() {
+	m.mu.Lock()
+	if m.activeClient != nil {
+		m.retiredClients = append(m.retiredClients, m.activeClient)
+		m.activeClient = nil
+	}
+	if m.activeTempDir != "" {
+		m.retiredTempDirs = append(m.retiredTempDirs, m.activeTempDir)
+		m.activeTempDir = ""
+	}
+	m.activeStore = nil
+	m.activeRelayKey = ""
+	m.mu.Unlock()
 }
 
 // CloseAllOnLock cancels all active interactive flows and WatchInbox SSE streams,
@@ -331,6 +387,7 @@ func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.Sync
 			return models.SyncRelayStatus{}, FormatSyncError(err)
 		}
 		m.StopWatchInbox()
+		m.cancelAllFlows("已切换同步中继，操作已取消")
 		m.resetActiveClient()
 		def, err := BuiltInRelayProfile()
 		if err != nil {
@@ -348,6 +405,7 @@ func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.Sync
 		return models.SyncRelayStatus{}, FormatSyncError(err)
 	}
 	m.StopWatchInbox()
+	m.cancelAllFlows("已切换同步中继，操作已取消")
 	m.resetActiveClient()
 	ch := m.getCertHealth(prof.RelayID)
 	return BuildRelayStatus(prof, "custom", ch.expiresAt, ch.rotateRecommended), nil
@@ -425,6 +483,6 @@ func (m *Manager) SetDeviceLabel(store *vault.Store, label string) error {
 	if err := store.SyncKeyStore().SetLocalLabel(trimmed); err != nil {
 		return FormatSyncError(err)
 	}
-	m.resetActiveClient()
+	m.retireClientForLabelChange()
 	return nil
 }
