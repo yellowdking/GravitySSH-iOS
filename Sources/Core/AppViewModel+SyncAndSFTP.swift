@@ -152,20 +152,25 @@ extension AppViewModel {
             ? "download"
             : entry.name.replacingOccurrences(of: "/", with: "_")
 
-        if entry.isDir {
-            let archiveDest = exportDir.appendingPathComponent("\(baseName).tar.gz")
-            let savedPath: String = try await core.call(
-                "sftpDownloadFolderArchive",
-                SFTPDownloadPayload(sessionId: sessionId, remotePath: entry.path, localDestPath: archiveDest.path)
-            )
-            return savedPath.isEmpty ? archiveDest : URL(fileURLWithPath: savedPath)
-        } else {
-            let fileDest = exportDir.appendingPathComponent(baseName)
-            let savedPath: String = try await core.call(
-                "sftpDownloadFile",
-                SFTPDownloadPayload(sessionId: sessionId, remotePath: entry.path, localDestPath: fileDest.path)
-            )
-            return savedPath.isEmpty ? fileDest : URL(fileURLWithPath: savedPath)
+        do {
+            if entry.isDir {
+                let archiveDest = exportDir.appendingPathComponent("\(baseName).tar.gz")
+                let savedPath: String = try await core.call(
+                    "sftpDownloadFolderArchive",
+                    SFTPDownloadPayload(sessionId: sessionId, remotePath: entry.path, localDestPath: archiveDest.path)
+                )
+                return savedPath.isEmpty ? archiveDest : URL(fileURLWithPath: savedPath)
+            } else {
+                let fileDest = exportDir.appendingPathComponent(baseName)
+                let savedPath: String = try await core.call(
+                    "sftpDownloadFile",
+                    SFTPDownloadPayload(sessionId: sessionId, remotePath: entry.path, localDestPath: fileDest.path)
+                )
+                return savedPath.isEmpty ? fileDest : URL(fileURLWithPath: savedPath)
+            }
+        } catch {
+            try? fm.removeItem(at: exportDir)
+            throw error
         }
     }
 
@@ -256,17 +261,25 @@ extension AppViewModel {
                 ["deviceId": deviceId, "deliveryMode": mode]
             )
             if res.status == "pipe_offer_ready" && !res.sessionId.isEmpty {
-                activeSyncFlow = SyncFlowStatus(
-                    sessionId: res.sessionId,
-                    purpose: "direct_pipe",
-                    role: "sender",
-                    mode: 1,
-                    state: "waiting_peer",
-                    pairUri: res.pairUri,
-                    roomCode: res.roomCode,
-                    expiresAt: res.expiresAt,
-                    message: res.message
-                )
+                if activeSyncFlow?.sessionId != res.sessionId {
+                    activeSyncFlow = SyncFlowStatus(
+                        sessionId: res.sessionId,
+                        purpose: "direct",
+                        role: "initiator",
+                        mode: 0,
+                        state: "waiting_peer",
+                        pairUri: res.pairUri,
+                        roomCode: res.roomCode,
+                        expiresAt: res.expiresAt,
+                        message: res.message
+                    )
+                }
+            } else if res.status == "suggest_pipe" {
+                if mode == "auto" {
+                    await sendToPairedDevice(deviceId: deviceId, mode: "pipe")
+                } else {
+                    showToast(res.message.isEmpty ? "当前中继不支持离线暂存，请改用直传" : res.message, isError: true)
+                }
             } else {
                 showToast(res.message.isEmpty ? "已发送" : res.message)
             }
@@ -291,7 +304,9 @@ extension AppViewModel {
                 "startSyncDeviceBind",
                 SyncStartFlowPayload(mode: mode, includeRelay: includeRelay)
             )
-            activeSyncFlow = SyncFlowStatus.fromSession(session)
+            if activeSyncFlow?.sessionId != session.sessionId {
+                activeSyncFlow = SyncFlowStatus.fromSession(session)
+            }
         } catch {
             showToast(error.localizedDescription, isError: true)
         }
@@ -303,7 +318,9 @@ extension AppViewModel {
                 "acceptSyncDeviceBind",
                 ["codeOrUri": codeOrUri.trimmingCharacters(in: .whitespacesAndNewlines)]
             )
-            activeSyncFlow = SyncFlowStatus.fromSession(session)
+            if activeSyncFlow?.sessionId != session.sessionId {
+                activeSyncFlow = SyncFlowStatus.fromSession(session)
+            }
         } catch {
             showToast(error.localizedDescription, isError: true)
         }
@@ -315,7 +332,9 @@ extension AppViewModel {
                 "startSyncOneShotSend",
                 SyncStartFlowPayload(mode: mode, includeRelay: includeRelay)
             )
-            activeSyncFlow = SyncFlowStatus.fromSession(session)
+            if activeSyncFlow?.sessionId != session.sessionId {
+                activeSyncFlow = SyncFlowStatus.fromSession(session)
+            }
         } catch {
             showToast(error.localizedDescription, isError: true)
         }
@@ -327,7 +346,9 @@ extension AppViewModel {
                 "startSyncReceive",
                 ["codeOrUri": codeOrUri.trimmingCharacters(in: .whitespacesAndNewlines)]
             )
-            activeSyncFlow = SyncFlowStatus.fromSession(session)
+            if activeSyncFlow?.sessionId != session.sessionId {
+                activeSyncFlow = SyncFlowStatus.fromSession(session)
+            }
         } catch {
             showToast(error.localizedDescription, isError: true)
         }
