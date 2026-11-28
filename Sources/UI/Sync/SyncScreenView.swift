@@ -67,9 +67,6 @@ struct SyncScreenView: View {
             let _: Bool? = try? await GravityCoreBridge.shared.callEmpty("startWatchSyncInbox")
         }
         .onDisappear {
-            Task {
-                let _: Bool? = try? await GravityCoreBridge.shared.callEmpty("stopWatchSyncInbox")
-            }
             if let state = vm.activeSyncFlow?.state,
                ["waiting_peer", "awaiting_sas_input", "awaiting_sas_confirm"].contains(state) {
                 Task { await vm.cancelSyncFlow() }
