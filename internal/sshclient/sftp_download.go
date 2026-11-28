@@ -34,7 +34,7 @@ func (m *Manager) DownloadFile(sessionID, remotePath, localDestPath string) erro
 }
 
 // DownloadFolderTarGz streams a remote directory (or file) as a gzip-compressed tar archive
-// (`tar -czf -`) directly into localDestPath while emitting sftp:progress events.
+// (`tar -czf -`) into localDestPath atomically while emitting sftp:progress events.
 func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath string) error {
 	client, err := m.getSSHClient(sessionID)
 	if err != nil {
@@ -46,6 +46,9 @@ func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath strin
 	}
 	if strings.TrimSpace(localDestPath) == "" {
 		return fmt.Errorf("本地保存路径不能为空")
+	}
+	if err := m.ensureSSHMatchesSFTPRoot(sessionID); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(localDestPath), 0o755); err != nil {
 		return err
@@ -62,24 +65,26 @@ func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath strin
 	if err != nil {
 		return fmt.Errorf("创建打包传输会话失败: %w", err)
 	}
-	abortedSession := false
-	defer func() {
-		if !abortedSession {
-			_ = sshSess.Close()
-		}
-	}()
-
 	stdout, err := sshSess.StdoutPipe()
 	if err != nil {
+		_ = sshSess.Close()
 		return err
 	}
 	stderr := newBoundedBuffer(maxPackedStderrBytes, true)
 	sshSess.Stderr = stderr
 
+	guard := newSSHSessionGuard(sshSess)
+	abortedSession := false
+	defer func() {
+		if !abortedSession {
+			guard.close()
+		}
+	}()
+
 	cmd := buildPackedDownloadCommand(parentDir, baseName)
 	startCh := make(chan error, 1)
 	go func() {
-		startCh <- sshSess.Start(cmd)
+		startCh <- guard.start(cmd)
 	}()
 	select {
 	case startErr := <-startCh:
@@ -88,7 +93,7 @@ func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath strin
 		}
 	case <-dlCtx.Done():
 		abortedSession = true
-		abortSSHSession(sshSess)
+		guard.abort()
 		return fmt.Errorf("启动远程流式打包失败: %w", dlCtx.Err())
 	}
 
@@ -105,12 +110,19 @@ func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath strin
 		LocalPath:  localDestPath,
 		Status:     "running",
 	}
-	dst, err := os.OpenFile(localDestPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if info, stErr := os.Stat(localDestPath); stErr == nil && info.IsDir() {
+		abortedSession = true
+		guard.abort()
+		return m.emitTransferError(prog, fmt.Errorf("创建本地归档文件失败: 目标路径是目录"))
+	}
+	dst, err := os.CreateTemp(filepath.Dir(localDestPath), ".gssh-dl-*.tmp")
 	if err != nil {
 		abortedSession = true
-		abortSSHSession(sshSess)
+		guard.abort()
 		return m.emitTransferError(prog, fmt.Errorf("创建本地归档文件失败: %w", err))
 	}
+	tmpPath := dst.Name()
+	_ = dst.Chmod(0o600)
 
 	tracker := newProgressTracker(m, &prog, stopCh)
 	tracker.emitInitial()
@@ -126,14 +138,16 @@ func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath strin
 	case copyErr = <-copyCh:
 	case <-dlCtx.Done():
 		abortedSession = true
-		abortSSHSession(sshSess)
+		guard.abort()
+		// Drain copyCh after closing session so io.Copy exits before dst.Close/Remove/emitTransfer.
+		<-copyCh
 		copyErr = dlCtx.Err()
 	}
 
 	if copyErr != nil {
 		if !abortedSession {
 			abortedSession = true
-			abortSSHSession(sshSess)
+			guard.abort()
 		}
 	} else {
 		waitCh := make(chan error, 1)
@@ -144,14 +158,18 @@ func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath strin
 		case waitErr = <-waitCh:
 		case <-dlCtx.Done():
 			abortedSession = true
-			abortSSHSession(sshSess)
+			guard.abort()
 			waitErr = dlCtx.Err()
 		}
 	}
 	closeErr := dst.Close()
 
+	if copyErr == nil && waitErr == nil && closeErr == nil {
+		closeErr = renameWithRetry(tmpPath, localDestPath)
+	}
+
 	if copyErr != nil || waitErr != nil || closeErr != nil {
-		_ = os.Remove(localDestPath)
+		_ = os.Remove(tmpPath)
 		errText := ""
 		switch {
 		case copyErr != nil:
