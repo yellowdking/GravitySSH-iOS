@@ -1,0 +1,161 @@
+import Foundation
+import XCTest
+@testable import GravitySSH
+
+final class GravityCoreBridgeTests: XCTestCase {
+
+    func testDeployKeyPayloadEncodingAndDeploySSHKeyNewPortContract() async throws {
+        let payload = DeployKeyPayload(keyId: "key-01", serverIds: ["srv-a", "srv-b"], newPort: 22222)
+        let encoded = try JSONEncoder().encode(payload)
+        let jsonObj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(jsonObj["keyId"] as? String, "key-01")
+        XCTAssertEqual(jsonObj["serverIds"] as? [String], ["srv-a", "srv-b"])
+        XCTAssertEqual(jsonObj["newPort"] as? Int, 22222)
+        XCTAssertNil(jsonObj["bindAsAuth"])
+
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("gssh-deploytest-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = rootDir.appendingPathComponent("data", isDirectory: true)
+        let tempDir = rootDir.appendingPathComponent("tmp", isDirectory: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        let deviceKeyHex = String(repeating: "b6", count: 32)
+        _ = try await GravityCoreBridge.shared.initialize(
+            dataDir: dataDir.path,
+            tempDir: tempDir.path,
+            deviceName: "XCTest-iPad",
+            appVersion: "1.1.0",
+            deviceKeyHex: deviceKeyHex
+        )
+
+        if GravityCoreBridge.isNativeCoreLinked {
+            struct GenKeyReq: Codable, Sendable {
+                let name: String
+                let algorithm: String
+                let passphrase: String
+                let comment: String
+            }
+            let key: SSHKeyMeta = try await GravityCoreBridge.shared.call(
+                "generateSSHKey",
+                GenKeyReq(name: "Deploy-Test-Key", algorithm: "ed25519", passphrase: "", comment: "xctest")
+            )
+            do {
+                // Valid newPort (0 and 22222) against missing server returns structured KeyDeployResult(ok: false)
+                let resDefaultPort: [KeyDeployResult] = try await GravityCoreBridge.shared.call(
+                    "deploySSHKey",
+                    DeployKeyPayload(keyId: key.id, serverIds: ["missing-srv"], newPort: 0)
+                )
+                XCTAssertEqual(resDefaultPort.count, 1)
+                XCTAssertEqual(resDefaultPort.first?.serverId, "missing-srv")
+                XCTAssertEqual(resDefaultPort.first?.ok, false)
+
+                let resCustomPort: [KeyDeployResult] = try await GravityCoreBridge.shared.call(
+                    "deploySSHKey",
+                    DeployKeyPayload(keyId: key.id, serverIds: ["missing-srv"], newPort: 22222)
+                )
+                XCTAssertEqual(resCustomPort.count, 1)
+                XCTAssertEqual(resCustomPort.first?.serverId, "missing-srv")
+                XCTAssertEqual(resCustomPort.first?.ok, false)
+
+                // Empty serverIds must be rejected by Go RPC validation
+                do {
+                    let _: [KeyDeployResult] = try await GravityCoreBridge.shared.call(
+                        "deploySSHKey",
+                        DeployKeyPayload(keyId: key.id, serverIds: [], newPort: 0)
+                    )
+                    XCTFail("Expected empty serverIds to throw an error")
+                } catch {
+                    XCTAssertFalse(error.localizedDescription.isEmpty)
+                }
+
+                // Out-of-range newPort must be rejected by Go RPC validation
+                do {
+                    let _: [KeyDeployResult] = try await GravityCoreBridge.shared.call(
+                        "deploySSHKey",
+                        DeployKeyPayload(keyId: key.id, serverIds: ["missing-srv"], newPort: 70000)
+                    )
+                    XCTFail("Expected invalid SSH port 70000 to throw an error")
+                } catch {
+                    XCTAssertFalse(error.localizedDescription.isEmpty)
+                }
+
+                let _: Bool = try await GravityCoreBridge.shared.call("deleteSSHKey", ["id": key.id])
+            } catch {
+                let _: Bool? = try? await GravityCoreBridge.shared.call("deleteSSHKey", ["id": key.id])
+                throw error
+            }
+        }
+    }
+
+    func testCoreEventEnvelopeSessionCwdDecoding() throws {
+        let rawJSON = """
+        [{"type":"session:cwd","sessionId":"sess-42","path":"/var/www/html"}]
+        """
+        let envelopes = try JSONDecoder().decode([CoreEventEnvelope].self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(envelopes.count, 1)
+        XCTAssertEqual(envelopes[0].type, "session:cwd")
+        XCTAssertEqual(envelopes[0].sessionId, "sess-42")
+        XCTAssertEqual(envelopes[0].path, "/var/www/html")
+    }
+
+    func testControllerRegistryEarlyChunkBufferingAndCap() {
+        let registry = ControllerRegistry()
+        registry.feedOrBuffer(sessionId: "early-1", data: Data("● 正在连接...\r\n".utf8))
+        registry.feedOrBuffer(sessionId: "early-1", data: Data("✓ SSH 已连接\r\n".utf8))
+
+        let ctrl = TerminalSessionController(
+            sessionId: "early-1",
+            initialCols: 60,
+            initialRows: 10,
+            keywordHighlightEnabled: { false }
+        )
+        registry.set(ctrl, for: "early-1")
+        let rendered = ctrl.extractPlainText()
+        XCTAssertTrue(rendered.contains("正在连接"))
+        XCTAssertTrue(rendered.contains("SSH 已连接"))
+
+        // Exceed 64 KiB cap and ensure latest tail is preserved
+        let oversized = Data(repeating: UInt8(ascii: "A"), count: 70 * 1024)
+        registry.feedOrBuffer(sessionId: "early-cap", data: oversized)
+        registry.feedOrBuffer(sessionId: "early-cap", data: Data("\r\nTAIL-OK".utf8))
+        let ctrlCap = TerminalSessionController(
+            sessionId: "early-cap",
+            initialCols: 60,
+            initialRows: 10,
+            keywordHighlightEnabled: { false }
+        )
+        registry.set(ctrlCap, for: "early-cap")
+        XCTAssertTrue(ctrlCap.extractPlainText().contains("TAIL-OK"))
+    }
+
+    @MainActor
+    func testSessionStatusReplacesSlashPlaceholderWithHomeDirAndPreservesCwd() throws {
+        let vm = AppViewModel()
+        vm.sessionCwds["s-home"] = "/"
+        vm.sessions = [SessionInfo(sessionId: "s-home", host: "10.0.0.8", status: "connecting", homeDir: "/")]
+
+        let statusJSON1 = """
+        {"type":"session:status","session":{"sessionId":"s-home","host":"10.0.0.8","status":"connected","sftpReady":true,"homeDir":"/home/ubuntu","currentDir":"/home/ubuntu"}}
+        """
+        let statusEnv1 = try JSONDecoder().decode(CoreEventEnvelope.self, from: Data(statusJSON1.utf8))
+        vm.handleCoreEvent(statusEnv1)
+        XCTAssertEqual(vm.currentRemoteDir(for: "s-home"), "/home/ubuntu")
+        XCTAssertEqual(vm.sessions.first?.currentDir, "/home/ubuntu")
+
+        let cwdJSON = """
+        {"type":"session:cwd","sessionId":"s-home","path":"/etc/nginx"}
+        """
+        let cwdEnv = try JSONDecoder().decode(CoreEventEnvelope.self, from: Data(cwdJSON.utf8))
+        vm.handleCoreEvent(cwdEnv)
+        XCTAssertEqual(vm.currentRemoteDir(for: "s-home"), "/etc/nginx")
+        XCTAssertEqual(vm.sessions.first?.currentDir, "/etc/nginx")
+
+        // Subsequent session:status must preserve explicit CWD (/etc/nginx)
+        let statusEnv2 = try JSONDecoder().decode(CoreEventEnvelope.self, from: Data(statusJSON1.utf8))
+        vm.handleCoreEvent(statusEnv2)
+        XCTAssertEqual(vm.currentRemoteDir(for: "s-home"), "/etc/nginx")
+        XCTAssertEqual(vm.sessions.first?.currentDir, "/etc/nginx")
+    }
+}

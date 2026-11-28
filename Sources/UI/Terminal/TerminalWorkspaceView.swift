@@ -69,17 +69,29 @@ struct TerminalWorkspaceView: View {
                         : session.homeDir
                     SftpSheetView(vm: vm, session: session, initialPath: sftpStart)
                 }
-                .sheet(
-                    isPresented: Binding(get: { quickDrawerTab != nil }, set: { if !$0 { quickDrawerTab = nil } })
-                ) {
-                    TerminalQuickDrawerSheet(
-                        vm: vm,
-                        sessionId: session.sessionId,
-                        initialTab: quickDrawerTab ?? 0
-                    ) { cmd, autoExec in
-                        vm.sendTerminalString(sessionId: session.sessionId, text: autoExec ? "\(cmd)\r" : cmd)
+                    .sheet(
+                        isPresented: Binding(get: { quickDrawerTab != nil }, set: { if !$0 { quickDrawerTab = nil } })
+                    ) {
+                        TerminalQuickDrawerSheet(
+                            vm: vm,
+                            sessionId: session.sessionId,
+                            initialTab: quickDrawerTab ?? 0
+                        ) { cmd, autoExec in
+                            vm.sendTerminalString(sessionId: session.sessionId, text: autoExec ? "\(cmd)\r" : cmd)
+                        }
                     }
-                }
+                    .onChange(of: session.sftpReady) { ready in
+                        if ready && vm.pendingAutoOpenSftpSessionId == session.sessionId {
+                            vm.pendingAutoOpenSftpSessionId = nil
+                            showSftpSheet = true
+                        }
+                    }
+                    .onAppear {
+                        if session.sftpReady && vm.pendingAutoOpenSftpSessionId == session.sessionId {
+                            vm.pendingAutoOpenSftpSessionId = nil
+                            showSftpSheet = true
+                        }
+                    }
             } else {
                 AgEmptyState(icon: "terminal", title: "暂无会话", actionTitle: "选择主机") {
                     vm.selectedTab = .servers
@@ -121,7 +133,6 @@ private struct ActiveTerminalSessionContainer: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalToolbarView(
-                viaSummary: session.viaSummary,
                 showSearch: showSearch,
                 showMonitor: vm.settings.monitorBarEnabled && !monitorCollapsed,
                 monitorAvailable: vm.settings.monitorBarEnabled,
@@ -155,9 +166,17 @@ private struct ActiveTerminalSessionContainer: View {
                 },
                 onToggleCtrl: { ctrl.toggleCtrl() },
                 onToggleAlt: { ctrl.toggleAlt() },
-                onSendSequence: { seq in
+                onSendKey: { key in
                     ctrl.selection = nil
-                    ctrl.sendText(seq)
+                    ctrl.sendKey(key)
+                },
+                onSendRawSequence: { seq in
+                    ctrl.selection = nil
+                    ctrl.sendRawString(seq)
+                },
+                onSendText: { text in
+                    ctrl.selection = nil
+                    ctrl.sendText(text)
                 }
             )
 
@@ -184,6 +203,7 @@ private struct ActiveTerminalSessionContainer: View {
                 TerminalRenderRepresentable(
                     controller: ctrl,
                     fontSize: liveFontSize,
+                    autoSwitchEnglishIme: vm.settings.autoSwitchEnglishIme,
                     touchMode: vm.touchMode,
                     touchSensitivity: vm.touchSensitivity,
                     touchInertiaEnabled: vm.touchInertiaEnabled,
@@ -286,7 +306,8 @@ private struct ActiveTerminalSessionContainer: View {
 
             ExtraKeysBarView(
                 onSendArrow: { sendExtraArrow($0) },
-                onSendSequence: { seq in ctrl.selection = nil; ctrl.sendText(seq) }
+                onSendKey: { key in ctrl.selection = nil; ctrl.sendKey(key) },
+                onSendText: { text in ctrl.selection = nil; ctrl.sendText(text) }
             )
         }
         .task(id: session.sessionId) {
