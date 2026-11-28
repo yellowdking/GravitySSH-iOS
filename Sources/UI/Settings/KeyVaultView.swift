@@ -323,9 +323,19 @@ private struct KeyDeploySheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var selectedIds: Set<String> = []
-    @State private var bindAsAuth = true
+    @State private var changePort = false
+    @State private var portText = ""
     @State private var isDeploying = false
     @State private var results: [KeyDeployResult] = []
+
+    private var parsedPort: Int? {
+        guard let p = Int(portText), (1...65535).contains(p) else { return nil }
+        return p
+    }
+
+    private var canDeploy: Bool {
+        !selectedIds.isEmpty && (!changePort || parsedPort != nil)
+    }
 
     var body: some View {
         NavigationStack {
@@ -334,22 +344,16 @@ private struct KeyDeploySheet: View {
                     if !results.isEmpty {
                         VStack(spacing: 6) {
                             ForEach(results) { res in
-                                AgBanner(
-                                    text: "\(res.serverName): \(res.message)",
-                                    color: res.ok ? AgPalette.green : AgPalette.red
-                                )
+                                let label = res.serverName.isEmpty ? res.serverId : res.serverName
+                                let msg = res.message.isEmpty ? (res.ok ? "已部署" : "部署失败") : res.message
+                                AgBanner(text: "\(label): \(msg)", color: res.ok ? AgPalette.green : AgPalette.red)
                             }
                         }
                     }
 
                     if vm.servers.isEmpty {
-                        Text("暂无可部署主机")
-                            .font(.system(size: 14))
-                            .foregroundColor(AgPalette.textMuted)
-                            .padding(.vertical, 20)
+                        AgEmptyState(icon: "server.rack", title: "暂无主机")
                     } else {
-                        AgSwitchRow(title: "设为默认认证密钥", isOn: $bindAsAuth, disabled: isDeploying)
-
                         VStack(spacing: 8) {
                             ForEach(vm.servers) { srv in
                                 let checked = selectedIds.contains(srv.id)
@@ -362,7 +366,7 @@ private struct KeyDeploySheet: View {
                                             .font(.system(size: 18))
                                             .foregroundColor(checked ? AgPalette.cyan : AgPalette.textMuted)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(srv.name)
+                                            Text(srv.name.isEmpty ? srv.host : srv.name)
                                                 .font(.system(size: 14.5, weight: .medium))
                                                 .foregroundColor(AgPalette.textPrimary)
                                             Text("\(srv.username)@\(srv.host):\(srv.port)")
@@ -372,10 +376,7 @@ private struct KeyDeploySheet: View {
                                         Spacer()
                                     }
                                     .padding(11)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(AgPalette.card)
-                                    )
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AgPalette.card))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .strokeBorder(checked ? AgPalette.cyan.opacity(0.6) : AgPalette.border, lineWidth: 1)
@@ -385,25 +386,41 @@ private struct KeyDeploySheet: View {
                             }
                         }
 
-                        AgPrimaryButton(title: "部署公钥", isLoading: isDeploying) {
-                            guard !selectedIds.isEmpty, !isDeploying else { return }
+                        AgSwitchRow(title: "修改 SSH 端口", isOn: $changePort, disabled: isDeploying)
+
+                        if changePort {
+                            AgTextField(
+                                label: "",
+                                placeholder: "端口 (1-65535)",
+                                text: Binding(
+                                    get: { portText },
+                                    set: { raw in
+                                        guard !isDeploying else { return }
+                                        portText = String(raw.filter(\.isNumber).prefix(5))
+                                    }
+                                ),
+                                monospaced: true,
+                                keyboard: .numberPad
+                            )
+                        }
+
+                        AgPrimaryButton(title: "部署", isLoading: isDeploying) {
+                            guard canDeploy, !isDeploying else { return }
+                            let targetPort = changePort ? (parsedPort ?? 0) : 0
                             isDeploying = true
                             Task {
-                                results = await vm.deployKey(
-                                    keyId: key.id,
-                                    serverIds: Array(selectedIds),
-                                    bindAsAuth: bindAsAuth
-                                )
+                                results = await vm.deployKey(keyId: key.id, serverIds: Array(selectedIds), newPort: targetPort)
                                 isDeploying = false
                             }
                         }
-                        .disabled(selectedIds.isEmpty)
+                        .disabled(!canDeploy)
+                        .opacity(!canDeploy && !isDeploying ? 0.45 : 1.0)
                     }
                 }
                 .padding(16)
             }
             .background(AgPalette.bg.ignoresSafeArea())
-            .navigationTitle("部署公钥 · \(key.name)")
+            .navigationTitle("部署密钥")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
