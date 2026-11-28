@@ -51,9 +51,11 @@ struct PasteGuardSheet: View {
                                 Text(warn.label)
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(tint)
-                                Text(warn.detail)
-                                    .font(.system(size: 12.5))
-                                    .foregroundColor(AgPalette.textPrimary)
+                                if !warn.detail.isEmpty {
+                                    Text(warn.detail)
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(AgPalette.textPrimary)
+                                }
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,7 +71,7 @@ struct PasteGuardSheet: View {
 
                         if currentInspection.hasHiddenChars && purifiedStillRisky {
                             AgBanner(
-                                text: "移除隐藏字符后仍含高危内容，请先净化预览再确认",
+                                text: "净化后仍含高危内容",
                                 color: AgPalette.red
                             )
                         }
