@@ -135,6 +135,61 @@ func TestVaultSyncOverwritePreservesSettingsAndPassword(t *testing.T) {
 	if len(store2.ListServers()) != 1 || store2.ListServers()[0].Host != "2.2.2.2" {
 		t.Fatalf("unexpected persisted servers: %+v", store2.ListServers())
 	}
+	_ = store2.Close()
+
+	// Verify DeleteSSHKey downgrades AuthKey -> AuthPassword, and Overwrite remaps duplicate IDs & clears missing jump server.
+	store3, err := Open(filepath.Join(t.TempDir(), "vault3.gsv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store3.Close()
+	pemK, parsedK, err := sshkey.GenerateKeyPair("ed25519", "ow@test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	km, err := store3.ImportSSHKey("K1", pemK, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv, err := store3.SaveServer(models.ServerSaveRequest{
+		Name: "KeySrv", Host: "10.9.0.1", Port: 22, Username: "root",
+		AuthType: models.AuthKey, Password: "fallback-pw", SSHKeyID: km.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store3.DeleteSSHKey(km.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterDel, _ := store3.GetServerInternal(sv.ID)
+	if afterDel.SSHKeyID != "" || afterDel.AuthType != models.AuthPassword {
+		t.Fatalf("expected DeleteSSHKey to downgrade AuthKey -> AuthPassword, got %+v", afterDel)
+	}
+
+	owRemap := models.SyncBundle{
+		SchemaVersion: 1, SourcePlatform: "desktop", SourceDevice: "Mac",
+		SSHKeys: []models.SSHKeyRecord{
+			{ID: "dup-k", Name: "Primary", PrivateKeyPEM: pemK, PublicKey: parsedK.PublicKey, Fingerprint: parsedK.Fingerprint},
+		},
+		Servers: []models.ServerConfig{
+			{ID: "srv-a", Name: "Bastion", Host: "10.9.0.10", Port: 22, Username: "ops", AuthType: models.AuthKey, SSHKeyID: "dup-k"},
+			{ID: "srv-b", Name: "App", Host: "10.9.0.11", Port: 22, Username: "ops", AuthType: models.AuthKey, SSHKeyID: "missing-dropped-key",
+				JumpHost: models.JumpHostConfig{Mode: models.JumpServer, ServerID: "non-existent-bastion"}},
+		},
+	}
+	if _, err := store3.ImportSyncBundle(owRemap, "overwrite"); err != nil {
+		t.Fatalf("overwrite remap failed: %v", err)
+	}
+	gotB, err := store3.GetServerInternal("srv-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotB.SSHKeyID != "" || gotB.AuthType != models.AuthPassword {
+		t.Fatalf("expected dropped key reference cleared and downgraded to AuthPassword in overwrite, got %+v", gotB)
+	}
+	if gotB.JumpHost.Mode != models.JumpNone || gotB.JumpHost.ServerID != "" {
+		t.Fatalf("expected missing jump server cleared in overwrite, got %+v", gotB.JumpHost)
+	}
 }
 
 func TestVaultSyncMergePreservesSecretsAndPreventsHijack(t *testing.T) {
@@ -218,4 +273,3 @@ func TestVaultSyncMergePreservesSecretsAndPreventsHijack(t *testing.T) {
 		}
 	}
 }
-
