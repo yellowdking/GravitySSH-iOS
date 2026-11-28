@@ -12,13 +12,31 @@ final class TerminalBuffer: @unchecked Sendable {
     private var altGrid: [[TerminalCell]]
     private var scrollback: RingScrollback
 
-    private(set) var isAltScreen: Bool = false
-    var applicationCursorKeys: Bool = false
-    private var mouseMask: Int = 0
-    var mouseTrackingEnabled: Bool { mouseMask != 0 }
-    var sgrMouseMode: Bool = false
-    var bracketedPaste: Bool = false
-    var cursorVisible: Bool = true
+    private var _isAltScreen: Bool = false
+    private var _applicationCursorKeys: Bool = false
+    private var _mouseMask: Int = 0
+    private var _sgrMouseMode: Bool = false
+    private var _bracketedPaste: Bool = false
+    private var _cursorVisible: Bool = true
+
+    var isAltScreen: Bool { lock.lock(); defer { lock.unlock() }; return _isAltScreen }
+    var applicationCursorKeys: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _applicationCursorKeys }
+        set { lock.lock(); _applicationCursorKeys = newValue; lock.unlock() }
+    }
+    var mouseTrackingEnabled: Bool { lock.lock(); defer { lock.unlock() }; return _mouseMask != 0 }
+    var sgrMouseMode: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _sgrMouseMode }
+        set { lock.lock(); _sgrMouseMode = newValue; lock.unlock() }
+    }
+    var bracketedPaste: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _bracketedPaste }
+        set { lock.lock(); _bracketedPaste = newValue; lock.unlock() }
+    }
+    var cursorVisible: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _cursorVisible }
+        set { lock.lock(); _cursorVisible = newValue; lock.unlock() }
+    }
 
     private(set) var cursorCol: Int = 0
     private(set) var cursorRow: Int = 0
@@ -274,31 +292,39 @@ final class TerminalBuffer: @unchecked Sendable {
     }
 
     func enterAlternateScreen(saveCursor: Bool = true) {
-        guard !isAltScreen else { return }
-        if saveCursor { mainCol = cursorCol; mainRow = cursorRow; mainStyle = style }
-        altSavedCol = 0; altSavedRow = 0; altSavedStyle = TerminalStyle()
-        altGrid = TerminalBufferOps.makeGrid(rows: rows, cols: cols)
-        isAltScreen = true; cursorCol = 0; cursorRow = 0
-        cachedNanoHint = false; altNanoDirty = false; resetMargins()
+        synchronizedBuffer {
+            guard !_isAltScreen else { return }
+            if saveCursor { mainCol = cursorCol; mainRow = cursorRow; mainStyle = style }
+            altSavedCol = 0; altSavedRow = 0; altSavedStyle = TerminalStyle()
+            altGrid = TerminalBufferOps.makeGrid(rows: rows, cols: cols)
+            _isAltScreen = true; cursorCol = 0; cursorRow = 0
+            cachedNanoHint = false; altNanoDirty = false; resetMargins()
+        }
     }
 
     func exitAlternateScreen(restoreCursor: Bool = true) {
-        guard isAltScreen else { return }
-        isAltScreen = false
-        altGrid = TerminalBufferOps.makeGrid(rows: rows, cols: cols)
-        cachedNanoHint = false; altNanoDirty = false
-        if restoreCursor { cursorCol = mainCol; cursorRow = mainRow; style = mainStyle }
-        clampCursor(); resetMargins()
+        synchronizedBuffer {
+            guard _isAltScreen else { return }
+            _isAltScreen = false
+            altGrid = TerminalBufferOps.makeGrid(rows: rows, cols: cols)
+            cachedNanoHint = false; altNanoDirty = false
+            if restoreCursor { cursorCol = mainCol; cursorRow = mainRow; style = mainStyle }
+            clampCursor(); resetMargins()
+        }
     }
 
     func setMouseTrackingMode(_ code: Int, enable: Bool) {
-        mouseMask = TerminalModes.updateMouseMask(currentMask: mouseMask, modeCode: code, enable: enable)
+        synchronizedBuffer {
+            _mouseMask = TerminalModes.updateMouseMask(currentMask: _mouseMask, modeCode: code, enable: enable)
+        }
     }
 
     func resetModes() {
-        exitAlternateScreen(restoreCursor: false)
-        applicationCursorKeys = false; mouseMask = 0; sgrMouseMode = false
-        bracketedPaste = false; cursorVisible = true; resetMargins()
+        synchronizedBuffer {
+            exitAlternateScreen(restoreCursor: false)
+            _applicationCursorKeys = false; _mouseMask = 0; _sgrMouseMode = false
+            _bracketedPaste = false; _cursorVisible = true; resetMargins()
+        }
     }
 
     func resetForReconnect() {
@@ -332,7 +358,7 @@ final class TerminalBuffer: @unchecked Sendable {
             let r = max(0, min(mainGrid.count - 1, cursorRow))
             let curLine = rowToTrimmedString(mainGrid[r])
             if curLine.isEmpty { return r > 0 ? rowToTrimmedString(mainGrid[r - 1]) : "" }
-            if let lastCh = curLine.last, r > 0, (lastCh == ":" || lastCh == "：" || lastCh == "?") {
+            if let lastCh = curLine.last, r > 0, (lastCh == ":" || lastCh == "：" || lastCh == "?" || lastCh == "？") {
                 let prev = rowToTrimmedString(mainGrid[r - 1])
                 if !prev.isEmpty { return "\(prev) \(curLine)" }
             }

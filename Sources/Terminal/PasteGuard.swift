@@ -49,20 +49,20 @@ enum PasteGuard {
                     "(?:(?:-[a-zA-Z]*f[a-zA-Z]*|--force)\\s+(?:-[a-zA-Z-]+\\s+)*(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive))" +
                     ")(?:\\s+-[a-zA-Z-]+)*\\s+\(rmTargets)"
             ),
-            "包含高危递归强制删除 (rm -rf)"
+            "高危删除命令"
         ),
-        (try! NSRegularExpression(pattern: "\\bmkfs(\\.\\w+)?\\b"), "包含磁盘格式化命令 (mkfs)"),
-        (try! NSRegularExpression(pattern: "\\bdd\\s+[^\\n]*\\bof=/dev/"), "包含直接覆写磁盘设备 (dd of=/dev/...)"),
-        (try! NSRegularExpression(pattern: ":\\(\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;\\s*:"), "包含 Fork 炸弹"),
+        (try! NSRegularExpression(pattern: "\\bmkfs(\\.\\w+)?\\b"), "磁盘格式化命令"),
+        (try! NSRegularExpression(pattern: "\\bdd\\s+[^\\n]*\\bof=/dev/"), "覆写磁盘设备"),
+        (try! NSRegularExpression(pattern: ":\\(\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;\\s*:"), "高危进程炸弹"),
         (
             try! NSRegularExpression(
                 pattern: "\\bchmod\\s+(?:(?:-R|--recursive)\\s+0?777|0?777\\s+(?:-R|--recursive))\\s+/(?:\\s|$|\\*|;|\\||&)"
             ),
-            "包含根目录全权放开 (chmod -R 777 /)"
+            "根目录权限放开"
         ),
-        (try! NSRegularExpression(pattern: ">\\s*/dev/(sd|nvme|vd|hd)[a-z]"), "包含重定向覆写块设备"),
-        (try! NSRegularExpression(pattern: "\\b(shutdown|poweroff|reboot|init\\s+0)\\b"), "包含关机或重启系统命令"),
-        (try! NSRegularExpression(pattern: "\\biptables\\s+(-[A-Za-z]+\\s+)*-F\\b"), "包含清空防火墙规则 (iptables -F)")
+        (try! NSRegularExpression(pattern: ">\\s*/dev/(sd|nvme|vd|hd)[a-z]"), "覆写块设备"),
+        (try! NSRegularExpression(pattern: "\\b(shutdown|poweroff|reboot|init\\s+0)\\b"), "关机或重启命令"),
+        (try! NSRegularExpression(pattern: "\\biptables\\s+(-[A-Za-z]+\\s+)*-F\\b"), "清空防火墙规则")
     ]
 
     static func stripHiddenChars(_ text: String) -> String {
@@ -104,74 +104,36 @@ enum PasteGuard {
         let candidates = hasHidden ? [normalized, purified] : [normalized]
 
         if hasHidden {
-            warnings.append(
-                PasteWarning(
-                    kind: .hiddenChars,
-                    label: "隐藏/双向控制字符",
-                    detail: "内容包含零宽空格或方向控制字符，可能隐藏真实执行的命令"
-                )
-            )
+            warnings.append(PasteWarning(kind: .hiddenChars, label: "含隐藏控制字符", detail: ""))
         }
 
         if matches(dangerousControlRegex, in: normalized) {
             let hasEscape = normalized.contains("\u{1B}") || normalized.contains("\u{9B}")
-            warnings.append(
-                PasteWarning(
-                    kind: .danger,
-                    label: hasEscape ? "终端转义/控制序列" : "异常控制字符",
-                    detail: hasEscape
-                        ? "内容包含终端控制序列，可能篡改终端状态"
-                        : "内容包含不可见控制字符，可能触发非预期操作"
-                )
-            )
+            warnings.append(PasteWarning(kind: .danger, label: hasEscape ? "含终端控制序列" : "含异常控制字符", detail: ""))
         }
 
         if candidates.contains(where: { matches(mixedLatinCyrillicRegex, in: $0) }) {
-            warnings.append(
-                PasteWarning(
-                    kind: .homoglyph,
-                    label: "可疑同形字混用",
-                    detail: "同一单词中混用了拉丁字母与西里尔字母"
-                )
-            )
+            warnings.append(PasteWarning(kind: .homoglyph, label: "含同形混淆字符", detail: ""))
         }
 
-        for (regex, detail) in dangerousPatterns {
+        for (regex, label) in dangerousPatterns {
             if candidates.contains(where: { matches(regex, in: $0) }) {
-                warnings.append(PasteWarning(kind: .danger, label: "高危系统命令", detail: detail))
+                warnings.append(PasteWarning(kind: .danger, label: label, detail: ""))
                 break
             }
         }
 
         if candidates.contains(where: { matches(pipeShellRegex, in: $0) }) {
-            warnings.append(
-                PasteWarning(
-                    kind: .pipeShell,
-                    label: "远端脚本直接执行",
-                    detail: "检测到 curl/wget 管道直接交给 shell 执行"
-                )
-            )
+            warnings.append(PasteWarning(kind: .pipeShell, label: "远端脚本直接执行", detail: ""))
         }
 
         let nonEmptyLines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         if !bracketedPasteActive {
             if nonEmptyLines.count > 1 {
-                warnings.append(
-                    PasteWarning(
-                        kind: .multiline,
-                        label: "多行立即执行 (\(nonEmptyLines.count) 行)",
-                        detail: "当前未开启括号粘贴，多行内容会逐行回车执行"
-                    )
-                )
+                warnings.append(PasteWarning(kind: .multiline, label: "多行立即执行", detail: ""))
             } else if normalized.contains("\n") {
-                warnings.append(
-                    PasteWarning(
-                        kind: .multiline,
-                        label: "含换行将立即执行",
-                        detail: "末尾换行符会使命令立即回车执行"
-                    )
-                )
+                warnings.append(PasteWarning(kind: .multiline, label: "含换行立即执行", detail: ""))
             }
         }
 
