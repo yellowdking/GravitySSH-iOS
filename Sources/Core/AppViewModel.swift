@@ -8,6 +8,7 @@ final class AppViewModel: ObservableObject {
     @Published var isInitializing: Bool = true
     @Published var lockState: VaultLockState = VaultLockState()
     @Published var biometricAvailable: Bool = false
+    @Published var devicePasscodeAvailable: Bool = false
     @Published var biometricTitle: String = "面容 ID 解锁"
     @Published var biometricUnlockEnabled: Bool
     @Published var autoLockMinutes: Int
@@ -42,6 +43,7 @@ final class AppViewModel: ObservableObject {
     @Published var touchInertiaEnabled: Bool
     @Published var appVersion: String
     @Published var sessionCwds: [String: String] = [:]
+    @Published var pendingAutoOpenSftpSessionId: String? = nil
 
     var activeSession: SessionInfo? {
         guard let activeSessionId else { return nil }
@@ -68,6 +70,7 @@ final class AppViewModel: ObservableObject {
     private var enteredBackgroundAt: Date?
     private var toastDismissTask: Task<Void, Never>?
     var completionTask: Task<Void, Never>?
+    var resizeTasks: [String: Task<Void, Never>] = [:]
     nonisolated let controllerRegistry = ControllerRegistry()
     private(set) var sandboxDataDir: URL = FileManager.default.temporaryDirectory
     private(set) var sandboxTempDir: URL = FileManager.default.temporaryDirectory
@@ -80,7 +83,7 @@ final class AppViewModel: ObservableObject {
         self.touchSensitivity = TouchSensitivity(rawValue: defaults.string(forKey: kTouchSensitivity) ?? "standard") ?? .standard
         self.touchInertiaEnabled = (defaults.object(forKey: kTouchInertia) as? Bool) ?? true
         let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "1.0.0"
+        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "1.1.0"
         refreshBiometricCapability()
     }
 
@@ -108,7 +111,7 @@ final class AppViewModel: ObservableObject {
                 deviceKeyHex: deviceKeyHex
             )
 
-            if !initLockState.locked && !initLockState.hasPassword && biometricUnlockEnabled && biometricAvailable {
+            if !initLockState.locked && !initLockState.hasPassword && biometricUnlockEnabled && (biometricAvailable || devicePasscodeAvailable) {
                 let _: Bool = (try? await core.callEmpty("lockVault")) ?? true
                 initLockState.locked = true
             }
@@ -147,7 +150,7 @@ final class AppViewModel: ObservableObject {
     private func wireCoreCallbacks() {
         let registry = self.controllerRegistry
         core.onTerminalData = { sessionId, bytes in
-            registry.controller(for: sessionId)?.feedRemoteData(bytes)
+            registry.feedOrBuffer(sessionId: sessionId, data: bytes)
         }
         core.onEvent = { [weak self] envelope in
             Task { @MainActor [weak self] in
@@ -156,20 +159,25 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func handleCoreEvent(_ env: CoreEventEnvelope) {
+    func handleCoreEvent(_ env: CoreEventEnvelope) {
         switch env.type {
         case "session:status":
             guard var updated = env.session else { return }
-            if let existingCwd = sessionCwds[updated.sessionId], !existingCwd.isEmpty {
+            let sid = updated.sessionId
+            if !updated.homeDir.isEmpty && (sessionCwds[sid] == nil || sessionCwds[sid] == "/") {
+                sessionCwds[sid] = updated.homeDir
+            }
+            if let existingCwd = sessionCwds[sid], !existingCwd.isEmpty {
                 updated.currentDir = existingCwd
             }
-            if let idx = sessions.firstIndex(where: { $0.sessionId == updated.sessionId }) {
+            if let idx = sessions.firstIndex(where: { $0.sessionId == sid }) {
                 sessions[idx] = updated
             } else {
                 sessions.append(updated)
             }
-            if sessionCwds[updated.sessionId] == nil && !updated.homeDir.isEmpty {
-                sessionCwds[updated.sessionId] = updated.homeDir
+        case "session:cwd":
+            if let sid = env.sessionId, let path = env.path, !sid.isEmpty, !path.isEmpty {
+                handleRemoteCwdChange(sessionId: sid, path: path)
             }
         case "sftp:progress":
             guard let prog = env.progress else { return }
@@ -198,13 +206,13 @@ final class AppViewModel: ObservableObject {
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
-        let lockProtectionActive = lockState.hasPassword || (biometricUnlockEnabled && biometricAvailable)
+        let lockProtectionActive = lockState.hasPassword || (biometricUnlockEnabled && (biometricAvailable || devicePasscodeAvailable))
         switch phase {
         case .inactive:
             if lockProtectionActive || lockState.locked { showPrivacyShield = true }
             bgGuard.updateIdleTimer(activeTerminalVisible: false)
         case .background:
-            enteredBackgroundAt = Date()
+            if enteredBackgroundAt == nil { enteredBackgroundAt = Date() }
             if lockProtectionActive || lockState.locked { showPrivacyShield = true }
             let hasWork = sessions.contains { $0.isConnected || $0.isConnecting } || !activeTransfers.isEmpty || activeSyncFlow != nil
             bgGuard.handleDidEnterBackground(hasActiveWork: hasWork)
@@ -213,11 +221,13 @@ final class AppViewModel: ObservableObject {
             if let bgTime = enteredBackgroundAt, lockProtectionActive, !lockState.locked,
                autoLockMinutes > 0, Date().timeIntervalSince(bgTime) >= Double(autoLockMinutes * 60) {
                 enteredBackgroundAt = nil
+                applyLockedUICleanup()
+                showPrivacyShield = false
                 Task { await lockNow() }
             } else {
                 enteredBackgroundAt = nil
+                showPrivacyShield = false
             }
-            showPrivacyShield = false
             let activeTerm = !lockState.locked && selectedTab == .terminal && (activeSession?.isConnected == true)
             bgGuard.handleWillEnterForeground(activeTerminalVisible: activeTerm)
         @unknown default:
@@ -243,11 +253,11 @@ final class AppViewModel: ObservableObject {
 
     func unlockWithBiometrics() async {
         refreshBiometricCapability()
-        guard biometricAvailable else {
-            showToast("设备未开启生物识别", isError: true)
-            return
-        }
         if lockState.hasPassword {
+            guard biometricAvailable else {
+                showToast("请使用主密码解锁", isError: true)
+                return
+            }
             guard let savedPassword = await keychain.loadBiometricMasterPassword(reason: "解锁保险库") else {
                 showToast("请使用主密码解锁", isError: true)
                 return
@@ -258,9 +268,17 @@ final class AppViewModel: ObservableObject {
             }
             return
         }
+        guard biometricAvailable || devicePasscodeAvailable else {
+            showToast("设备未开启生物识别", isError: true)
+            return
+        }
         do {
-            guard try await keychain.evaluateBiometrics(reason: "解锁保险库") else { return }
-            let _: Bool = (try? await core.call("unlockVault", ["password": ""])) ?? true
+            guard try await keychain.evaluateBiometrics(reason: "解锁保险库", allowPasscodeFallback: true) else { return }
+            let ok: Bool = try await core.call("unlockVault", ["password": ""])
+            guard ok else {
+                showToast("解锁失败", isError: true)
+                return
+            }
             var nextState: VaultLockState = (try? await core.callEmpty("getVaultLockState")) ?? lockState
             nextState.locked = false
             lockState = nextState
@@ -280,12 +298,16 @@ final class AppViewModel: ObservableObject {
     }
 
     private func applyLockedUICleanup() {
+        resizeTasks.values.forEach { $0.cancel() }
+        resizeTasks.removeAll()
+        completionTask?.cancel()
         controllerRegistry.removeAll()
         terminalControllers.removeAll()
         sessions.removeAll()
         sessionMetrics.removeAll()
         sessionCwds.removeAll()
         activeSessionId = nil
+        pendingAutoOpenSftpSessionId = nil
         activeTransfers.removeAll()
         completions.removeAll()
         activeSyncFlow = nil
@@ -350,7 +372,9 @@ final class AppViewModel: ObservableObject {
 
     func resetVault() async {
         do {
+            let _: Bool? = try? await core.callEmpty("stopWatchSyncInbox")
             let _: String = try await core.callEmpty("resetVaultWithBackup")
+            applyLockedUICleanup()
             keychain.clearBiometricMasterPassword()
             biometricUnlockEnabled = false
             defaults.set(false, forKey: kBiometricEnabled)
@@ -358,6 +382,7 @@ final class AppViewModel: ObservableObject {
             state.locked = false
             lockState = state
             await refreshAll()
+            let _: Bool? = try? await core.callEmpty("startWatchSyncInbox")
             showToast("已备份并重置保险库")
         } catch {
             showToast(error.localizedDescription, isError: true)
@@ -397,40 +422,11 @@ final class AppViewModel: ObservableObject {
     private func refreshBiometricCapability() {
         let cap = keychain.detectBiometrics()
         biometricAvailable = cap.available; biometricTitle = cap.title
+        devicePasscodeAvailable = keychain.canEvaluateDeviceOwnerAuth()
     }
 
     private func syncIdleTimerState() {
         let active = !lockState.locked && selectedTab == .terminal && (activeSession?.isConnected == true)
         bgGuard.updateIdleTimer(activeTerminalVisible: active)
-    }
-}
-
-final class ControllerRegistry: @unchecked Sendable {
-    private let lock = NSLock()
-    private var map: [String: TerminalSessionController] = [:]
-    private var keywordHighlightEnabled: Bool = true
-
-    func set(_ controller: TerminalSessionController, for sessionId: String) {
-        lock.lock(); map[sessionId] = controller; lock.unlock()
-    }
-
-    func controller(for sessionId: String) -> TerminalSessionController? {
-        lock.lock(); defer { lock.unlock() }; return map[sessionId]
-    }
-
-    func remove(for sessionId: String) {
-        lock.lock(); map.removeValue(forKey: sessionId); lock.unlock()
-    }
-
-    func removeAll() {
-        lock.lock(); map.removeAll(); lock.unlock()
-    }
-
-    func setKeywordHighlightEnabled(_ enabled: Bool) {
-        lock.lock(); keywordHighlightEnabled = enabled; lock.unlock()
-    }
-
-    func isKeywordHighlightEnabled() -> Bool {
-        lock.lock(); defer { lock.unlock() }; return keywordHighlightEnabled
     }
 }
