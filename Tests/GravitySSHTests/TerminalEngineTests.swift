@@ -87,7 +87,7 @@ final class TerminalEngineTests: XCTestCase {
     }
 
     func testTerminalBufferScrollbackAndResize() {
-        let buffer = TerminalBuffer(initialCols: 20, initialRows: 5, maxScrollback: 100)
+        let buffer = TerminalBuffer(initialCols: 20, initialRows: 8, maxScrollback: 100)
         let parser = AnsiParser(buffer: buffer)
 
         for idx in 0..<12 {
@@ -96,16 +96,16 @@ final class TerminalEngineTests: XCTestCase {
         }
 
         let liveSnap = buffer.snapshot(scrollOffset: 0)
-        XCTAssertEqual(liveSnap.scrollbackSize, 7)
+        XCTAssertEqual(liveSnap.scrollbackSize, 4)
         XCTAssertTrue(buffer.extractPlainText(scrollOffset: 0).contains("line-11"))
-        XCTAssertTrue(buffer.extractPlainText(scrollOffset: 7).contains("line-00"))
+        XCTAssertTrue(buffer.extractPlainText(scrollOffset: 4).contains("line-00"))
 
-        // Resize height smaller pushes top rows above cursor into scrollback
-        buffer.resize(cols: 16, rows: 3)
+        // Resize height smaller (8 -> 5, terminal minimum height) pushes top rows above cursor into scrollback
+        buffer.resize(cols: 16, rows: 5)
         let resizedSnap = buffer.snapshot(scrollOffset: 0)
         XCTAssertEqual(resizedSnap.cols, 16)
-        XCTAssertEqual(resizedSnap.rows, 3)
-        XCTAssertGreaterThanOrEqual(resizedSnap.scrollbackSize, 9)
+        XCTAssertEqual(resizedSnap.rows, 5)
+        XCTAssertEqual(resizedSnap.scrollbackSize, 7)
         XCTAssertTrue(buffer.extractPlainText(scrollOffset: 0).contains("line-11"))
     }
 
