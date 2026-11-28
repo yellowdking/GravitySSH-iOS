@@ -25,6 +25,7 @@ type DialResult struct {
 	Client      *ssh.Client
 	JumpClients []*ssh.Client
 	ViaSummary  string
+	PeerHostKey ssh.PublicKey
 	closeOnce   sync.Once
 }
 
@@ -45,7 +46,16 @@ func (d *DialResult) Close() {
 }
 
 func DialServer(ctx context.Context, cfg *models.ServerConfig, resolver CredentialResolver) (*DialResult, error) {
-	return dialServerRecursive(ctx, cfg, resolver, make(map[string]bool), 0)
+	return dialServerRecursive(ctx, cfg, resolver, make(map[string]bool), 0, nil)
+}
+
+func dialServerWithExpectedHostKey(
+	ctx context.Context,
+	cfg *models.ServerConfig,
+	resolver CredentialResolver,
+	expectedKey ssh.PublicKey,
+) (*DialResult, error) {
+	return dialServerRecursive(ctx, cfg, resolver, make(map[string]bool), 0, expectedKey)
 }
 
 func dialServerRecursive(
@@ -54,6 +64,7 @@ func dialServerRecursive(
 	resolver CredentialResolver,
 	visited map[string]bool,
 	depth int,
+	expectedKey ssh.PublicKey,
 ) (*DialResult, error) {
 	if cfg == nil {
 		return nil, errors.New("服务器配置为空")
@@ -77,6 +88,33 @@ func dialServerRecursive(
 	sshCfg, err := buildSSHClientConfig(cfg.Username, cfg.AuthType, cfg.Password, cfg.SSHKeyID, resolver, timeout, targetAddr)
 	if err != nil {
 		return nil, err
+	}
+
+	var (
+		capturedHostKey ssh.PublicKey
+		hostKeyMu       sync.Mutex
+	)
+	if depth == 0 {
+		baseCB := sshCfg.HostKeyCallback
+		if expectedKey != nil {
+			algos := expandHostKeyAlgorithms(expectedKey.Type())
+			if len(algos) == 0 {
+				algos = []string{expectedKey.Type()}
+			}
+			sshCfg.HostKeyAlgorithms = algos
+			baseCB = ssh.FixedHostKey(expectedKey)
+		}
+		sshCfg.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			if baseCB != nil {
+				if err := baseCB(hostname, remote, key); err != nil {
+					return err
+				}
+			}
+			hostKeyMu.Lock()
+			capturedHostKey = key
+			hostKeyMu.Unlock()
+			return nil
+		}
 	}
 
 	var (
@@ -104,10 +142,15 @@ func dialServerRecursive(
 		return nil, fmt.Errorf("SSH 认证/握手失败 (%s): %w", targetAddr, err)
 	}
 
+	hostKeyMu.Lock()
+	peerKey := capturedHostKey
+	hostKeyMu.Unlock()
+
 	return &DialResult{
 		Client:      client,
 		JumpClients: jumpClients,
 		ViaSummary:  strings.Join(viaParts, " → "),
+		PeerHostKey: peerKey,
 	}, nil
 }
 
@@ -131,7 +174,7 @@ func dialViaJumpServer(
 	for k, v := range visited {
 		nextVisited[k] = v
 	}
-	jumpRes, err := dialServerRecursive(ctx, jumpSrv, resolver, nextVisited, depth+1)
+	jumpRes, err := dialServerRecursive(ctx, jumpSrv, resolver, nextVisited, depth+1, nil)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("连接跳板机 [%s] 失败: %w", jumpSrv.Name, err)
 	}

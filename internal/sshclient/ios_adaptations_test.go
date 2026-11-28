@@ -201,6 +201,39 @@ func TestSetSuspendedPausesKeepAliveDisconnectsAndProbesOnResume(t *testing.T) {
 	if probes.Load() <= beforeWake {
 		t.Fatal("expected SetSuspended(false) to fire immediate keepalive@openssh.com probe")
 	}
+
+	// Simulate pre-suspend hung keepalive probe exceeding wakeProbeTimeout -> resume must force-disconnect!
+	sess2 := &sessionState{
+		info:     models.SessionInfo{SessionID: "ios-hung", Status: "connected"},
+		dialRes:  &DialResult{Client: cli},
+		stopCh:   make(chan struct{}),
+		dirCache: map[string]dirCacheEntry{},
+	}
+	sess2.keepAliveInFlight.Store(true)
+	sess2.keepAliveStartedAt.Store(time.Now().Add(-2 * wakeProbeTimeout).UnixNano())
+	m.mu.Lock()
+	m.sessions["ios-hung"] = sess2
+	m.mu.Unlock()
+
+	m.SetSuspended(true)
+	m.SetSuspended(false)
+
+	hungDeadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(hungDeadline) {
+		sess2.mu.Lock()
+		closed := sess2.closed
+		sess2.mu.Unlock()
+		if closed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sess2.mu.Lock()
+	hungClosed := sess2.closed
+	sess2.mu.Unlock()
+	if !hungClosed {
+		t.Fatal("expected stale hung pre-suspend keepalive probe to mark session disconnected on SetSuspended(false)")
+	}
 }
 
 func TestSetKnownHostsPathChmodAndDownloadFolderTarGz(t *testing.T) {
