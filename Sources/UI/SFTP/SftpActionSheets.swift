@@ -4,12 +4,35 @@ import UniformTypeIdentifiers
 
 enum SftpArchiveHelper {
     private static let archiveSuffixes = [
-        ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip", ".gz"
+        ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip", ".7z", ".gz"
     ]
 
     static func isArchive(_ fileName: String) -> Bool {
         let low = fileName.lowercased()
         return archiveSuffixes.contains { low.hasSuffix($0) }
+    }
+
+    static func parseModeOctal(_ mode: String, isDir: Bool) -> String {
+        let trimmed = mode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (3...4).contains(trimmed.count), trimmed.allSatisfy({ $0 >= "0" && $0 <= "7" }) {
+            return trimmed.count == 3 ? "0\(trimmed)" : trimmed
+        }
+        if trimmed.count >= 9 {
+            let perm = Array(trimmed.suffix(9))
+            let prefix = trimmed.dropLast(9)
+            let validChars: Set<Character> = ["r", "w", "x", "-", "s", "S", "t", "T"]
+            if perm.allSatisfy({ validChars.contains($0) }) {
+                let u = (perm[0] == "r" ? 4 : 0) + (perm[1] == "w" ? 2 : 0) + ((perm[2] == "x" || perm[2] == "s") ? 1 : 0)
+                let g = (perm[3] == "r" ? 4 : 0) + (perm[4] == "w" ? 2 : 0) + ((perm[5] == "x" || perm[5] == "s") ? 1 : 0)
+                let o = (perm[6] == "r" ? 4 : 0) + (perm[7] == "w" ? 2 : 0) + ((perm[8] == "x" || perm[8] == "t") ? 1 : 0)
+                let setuid = perm[2] == "s" || perm[2] == "S" || prefix.contains("u")
+                let setgid = perm[5] == "s" || perm[5] == "S" || prefix.contains("g")
+                let sticky = perm[8] == "t" || perm[8] == "T" || prefix.contains("t")
+                let sp = (setuid ? 4 : 0) + (setgid ? 2 : 0) + (sticky ? 1 : 0)
+                return String(format: "%d%d%d%d", sp, u, g, o)
+            }
+        }
+        return isDir ? "0755" : "0644"
     }
 }
 
@@ -94,38 +117,17 @@ struct SftpEntryRowView: View {
     @ViewBuilder
     private var menuItems: some View {
         if !entry.isDir {
-            Button(action: onEdit) {
-                Label("编辑文本", systemImage: "pencil.and.outline")
-            }
+            Button(action: onEdit) { Label("编辑文本", systemImage: "pencil.and.outline") }
         }
-
-        Button(action: onDownload) {
-            Label(entry.isDir ? "导出 .tar.gz" : "导出文件", systemImage: "square.and.arrow.down")
-        }
-
-        Button(action: onRename) {
-            Label("重命名", systemImage: "character.cursor.ibeam")
-        }
-
-        Button(action: onChmod) {
-            Label("权限修改", systemImage: "lock.shield")
-        }
-
-        Button(action: onCompress) {
-            Label("打包压缩", systemImage: "archivebox")
-        }
-
+        Button(action: onDownload) { Label(entry.isDir ? "导出 .tar.gz" : "导出文件", systemImage: "square.and.arrow.down") }
+        Button(action: onRename) { Label("重命名", systemImage: "character.cursor.ibeam") }
+        Button(action: onChmod) { Label("权限修改", systemImage: "lock.shield") }
+        Button(action: onCompress) { Label("打包压缩", systemImage: "archivebox") }
         if !entry.isDir && SftpArchiveHelper.isArchive(entry.name) {
-            Button(action: onExtract) {
-                Label("解压", systemImage: "arrow.up.bin")
-            }
+            Button(action: onExtract) { Label("解压", systemImage: "arrow.up.bin") }
         }
-
         Divider()
-
-        Button(role: .destructive, action: onDelete) {
-            Label("删除", systemImage: "trash")
-        }
+        Button(role: .destructive, action: onDelete) { Label("删除", systemImage: "trash") }
     }
 }
 
@@ -244,7 +246,7 @@ struct SftpChmodSheet: View {
         self.entry = entry
         self.onApplyOctal = onApplyOctal
         self.onAlignSibling = onAlignSibling
-        _octalText = State(initialValue: entry.isDir ? "0755" : "0644")
+        _octalText = State(initialValue: SftpArchiveHelper.parseModeOctal(entry.mode, isDir: entry.isDir))
     }
 
     private var isValidOctal: Bool {
@@ -427,20 +429,38 @@ struct SftpActivityShareSheet: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        vc.completionWithItemsHandler = { _, _, _, _ in
-            onComplete()
-        }
-        if let pop = vc.popoverPresentationController {
-            pop.sourceView = vc.view
-            pop.sourceRect = CGRect(x: UIScreen.main.bounds.midX, y: UIScreen.main.bounds.midY, width: 1, height: 1)
-            pop.permittedArrowDirections = []
-        }
+        vc.completionWithItemsHandler = { _, _, _, _ in onComplete() }
+        Self.configurePopover(vc)
         return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {
-        if let pop = uiViewController.popoverPresentationController, pop.sourceView == nil {
-            pop.sourceView = uiViewController.view
+        if let pop = uiViewController.popoverPresentationController,
+           pop.sourceView == nil || pop.sourceView?.window == nil {
+            Self.configurePopover(uiViewController)
         }
+    }
+
+    @MainActor
+    private static func configurePopover(_ vc: UIActivityViewController) {
+        guard let pop = vc.popoverPresentationController else { return }
+        if let hostView = resolveAnchorView() {
+            pop.sourceView = hostView
+            pop.sourceRect = CGRect(x: hostView.bounds.midX, y: hostView.bounds.midY, width: 1, height: 1)
+        }
+        pop.permittedArrowDirections = []
+    }
+
+    @MainActor
+    private static func resolveAnchorView() -> UIView? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.flatMap(\.windows).first
+        guard var topVC = window?.rootViewController else { return window }
+        while let presented = topVC.presentedViewController, !presented.isBeingDismissed {
+            topVC = presented
+        }
+        return topVC.view ?? window
     }
 }
