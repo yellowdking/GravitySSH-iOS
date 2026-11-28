@@ -14,12 +14,15 @@ import (
 )
 
 var (
-	keyDeployDialTimeout = 20 * time.Second
-	keyDeployExecTimeout = 20 * time.Second
+	keyDeployDialTimeout          = 20 * time.Second
+	keyDeployExecTimeout          = 15 * time.Second
+	keyDeployProbeTimeout         = 15 * time.Second
+	keyDeployProbeExecTimeout     = 5 * time.Second
+	keyDeployHardenTimeout        = 45 * time.Second
+	keyDeployPostProbeDialTimeout = 8 * time.Second
+	keyDeployRollbackTimeout      = 25 * time.Second
 )
 
-// sanitizeAuthorizedPublicKey strictly validates a single OpenSSH public key without
-// authorized_keys options or control characters, and rebuilds a clean "<type> <base64>" line.
 func sanitizeAuthorizedPublicKey(raw string) (string, error) {
 	if strings.ContainsAny(raw, "\x00\r\n") {
 		return "", errors.New("公钥格式无效：不支持包含空字符或换行符的公钥")
@@ -47,6 +50,8 @@ func sanitizeAuthorizedPublicKey(raw string) (string, error) {
 
 func buildKeyDeployCommand(cleanPubKey string) string {
 	script := `umask 077
+h=$(cd ~ && pwd -P 2>/dev/null || printf '%s' "$HOME")
+[ -n "$h" ] && [ "$h" != "/" ] && chmod go-w -- "$h" 2>/dev/null || true
 d=~/.ssh
 ak="$d/authorized_keys"
 pub="$1"
@@ -56,14 +61,14 @@ if command -v flock >/dev/null 2>&1; then
   exec 9>"$d/.authorized_keys.gssh.lock"
   i=0
   while ! flock -n 9 2>/dev/null; do
-    [ "$i" -ge 100 ] && { echo "无法获取 authorized_keys 写锁" >&2; exit 1; }
+    [ "$i" -ge 100 ] && { echo "无法获取写锁" >&2; exit 1; }
     if sleep 0.1 2>/dev/null; then i=$((i + 1)); else i=$((i + 10)); fi
   done
 else
   lockdir="$d/.authorized_keys.gssh.lockdir"
   i=0
   while ! mkdir -- "$lockdir" 2>/dev/null; do
-    [ "$i" -ge 100 ] && { echo "无法获取 authorized_keys 写锁" >&2; exit 1; }
+    [ "$i" -ge 100 ] && { echo "无法获取写锁" >&2; exit 1; }
     if sleep 0.1 2>/dev/null; then i=$((i + 1)); else i=$((i + 10)); fi
   done
 fi
@@ -71,6 +76,7 @@ tmp="$d/.authorized_keys.gssh.tmp.$$"
 trap 'rm -f -- "$tmp"; [ -n "$lockdir" ] && rmdir -- "$lockdir" 2>/dev/null || true' EXIT INT TERM HUP
 if [ -f "$ak" ] && grep -qxF -- "$pub" "$ak" 2>/dev/null; then
   chmod 600 -- "$ak"
+  command -v restorecon >/dev/null 2>&1 && restorecon -Rv -- "$d" >/dev/null 2>&1 || true
   exit 0
 fi
 if [ -f "$ak" ]; then
@@ -82,18 +88,20 @@ else
   : > "$tmp" || exit 1
 fi
 printf '%s\n' "$pub" >> "$tmp" || exit 1
-chmod 600 -- "$tmp" && mv -f -- "$tmp" "$ak"`
+chmod 600 -- "$tmp" && mv -f -- "$tmp" "$ak" || exit 1
+command -v restorecon >/dev/null 2>&1 && restorecon -Rv -- "$d" >/dev/null 2>&1 || true`
 	return fmt.Sprintf("env LC_ALL=C sh -c %s _ %s", shellQuote(script), shellQuote(cleanPubKey))
 }
 
-// DeploySSHKeyToServers installs the selected key's public key into ~/.ssh/authorized_keys
-// on each target server idempotently, and optionally switches those servers to key auth.
 func (m *Manager) DeploySSHKeyToServers(
 	ctx context.Context,
 	keyID string,
 	serverIDs []string,
-	bindAsAuth bool,
+	newPort int,
 ) ([]models.KeyDeployResult, error) {
+	if newPort != 0 && (newPort < 1 || newPort > 65535) {
+		return nil, errors.New("端口无效 (1-65535)")
+	}
 	keyRec, err := m.store.GetSSHKeyInternal(keyID)
 	if err != nil {
 		return nil, err
@@ -116,6 +124,25 @@ func (m *Manager) DeploySSHKeyToServers(
 		return nil, errors.New("请至少选择一台目标服务器")
 	}
 
+	var (
+		hostLocksMu sync.Mutex
+		hostLocks   = make(map[string]*sync.Mutex)
+	)
+	getHostLock := func(host string) *sync.Mutex {
+		nh, _ := normalizeHostAndPort(host, 0)
+		if nh == "" {
+			nh = strings.ToLower(strings.TrimSpace(host))
+		}
+		hostLocksMu.Lock()
+		mu := hostLocks[nh]
+		if mu == nil {
+			mu = &sync.Mutex{}
+			hostLocks[nh] = mu
+		}
+		hostLocksMu.Unlock()
+		return mu
+	}
+
 	results := make([]models.KeyDeployResult, len(uniqueIDs))
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
@@ -124,19 +151,33 @@ func (m *Manager) DeploySSHKeyToServers(
 		wg.Add(1)
 		go func(idx int, serverID string) {
 			defer wg.Done()
+			srv, err := m.store.GetServerInternal(serverID)
+			if err != nil {
+				results[idx] = models.KeyDeployResult{
+					ServerID:   serverID,
+					ServerName: serverID,
+					OK:         false,
+					Message:    "服务器配置不存在",
+				}
+				return
+			}
+			hMu := getHostLock(srv.Host)
+			hMu.Lock()
+			defer hMu.Unlock()
+
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
 			case <-ctx.Done():
 				results[idx] = models.KeyDeployResult{
-					ServerID:   serverID,
-					ServerName: serverID,
+					ServerID:   srv.ID,
+					ServerName: srv.Name,
 					OK:         false,
 					Message:    "部署已取消",
 				}
 				return
 			}
-			results[idx] = m.deployKeyToOneServer(ctx, serverID, keyID, pubKey, bindAsAuth)
+			results[idx] = m.deployKeyToOneServer(ctx, srv, keyID, pubKey, newPort)
 		}(i, sid)
 	}
 	wg.Wait()
@@ -145,22 +186,18 @@ func (m *Manager) DeploySSHKeyToServers(
 
 func (m *Manager) deployKeyToOneServer(
 	ctx context.Context,
-	serverID, keyID, pubKey string,
-	bindAsAuth bool,
+	srv *models.ServerConfig,
+	keyID, pubKey string,
+	newPort int,
 ) models.KeyDeployResult {
-	srv, err := m.store.GetServerInternal(serverID)
-	if err != nil {
-		return models.KeyDeployResult{
-			ServerID:   serverID,
-			ServerName: serverID,
-			OK:         false,
-			Message:    "服务器配置不存在",
-		}
-	}
-
 	res := models.KeyDeployResult{
 		ServerID:   srv.ID,
 		ServerName: srv.Name,
+	}
+	oldPort := defaultPort(srv.Port)
+	finalPort := oldPort
+	if newPort > 0 {
+		finalPort = newPort
 	}
 
 	dialTimeout := keyDeployDialTimeout
@@ -176,32 +213,66 @@ func (m *Manager) deployKeyToOneServer(
 		res.Message = fmt.Sprintf("连接失败: %v", err)
 		return res
 	}
-	defer dialRes.Close()
+	stopClose := context.AfterFunc(ctx, dialRes.Close)
+	defer func() {
+		stopClose()
+		dialRes.Close()
+	}()
 
-	execCtx, cancelExec := context.WithTimeout(ctx, keyDeployExecTimeout)
-	defer cancelExec()
-	stopClose := context.AfterFunc(execCtx, dialRes.Close)
-	defer stopClose()
-
-	installCmd := buildKeyDeployCommand(pubKey)
-	out, runErr := runSSHExec(execCtx, dialRes.Client, installCmd, 0, true)
-	if runErr != nil {
+	// Step A: Install authorized_keys over conn1 while keeping conn1 open.
+	if out, runErr := runSSHExec(ctx, dialRes.Client, buildKeyDeployCommand(pubKey), keyDeployExecTimeout, true); runErr != nil {
 		res.Message = formatExecError("写入公钥失败", out, runErr, 180).Error()
 		return res
 	}
 
-	if bindAsAuth {
-		if bindErr := m.store.BindSSHKeyToServer(srv.ID, keyID); bindErr != nil {
-			res.OK = true
-			res.Message = fmt.Sprintf("公钥已部署，但更新登录方式失败: %v", bindErr)
-			return res
+	// Step B: Mandatory pre-hardening fresh key-auth probe against host:oldPort.
+	if err := m.probeKeyAuthOnce(ctx, srv, keyID, oldPort, dialRes.PeerHostKey, keyDeployProbeTimeout); err != nil {
+		if ctx.Err() != nil {
+			res.Message = "部署已取消"
+		} else {
+			res.Message = "密钥验证失败，未修改服务配置"
 		}
-		res.OK = true
-		res.Message = "公钥已部署并自动切换为密钥登录"
 		return res
 	}
 
+	// Disarm parent ctx auto-close before mutating sshd_config so Step E rollback can always use conn1.
+	stopClose()
+
+	// Step C & D: Apply sshd key-only hardening + optional port migration.
+	token := generateDeployToken()
+	if out, hErr := execRootScript(ctx, dialRes.Client, sshHardeningApplyScript, token, newPort, oldPort, srv, keyDeployHardenTimeout); hErr != nil {
+		res.Message = mapHardeningExecError(out, hErr, newPort)
+		return res
+	}
+
+	// Step E: Post-hardening live probe against host:finalPort; rollback on failure.
+	if err := m.probePostHardening(ctx, srv, keyID, finalPort, dialRes.PeerHostKey); err != nil {
+		rbCtx, cancelRb := context.WithTimeout(context.Background(), keyDeployRollbackTimeout)
+		rbOut, rbErr := execRootScript(rbCtx, dialRes.Client, sshHardeningRollbackScript, token, newPort, oldPort, srv, keyDeployRollbackTimeout)
+		cancelRb()
+		res.Message = formatPostProbeRollbackMessage(newPort, oldPort, rbOut, rbErr)
+		return res
+	}
+
+	// Best-effort backup cleanup over conn1 before closing.
+	cleanCtx, cancelClean := context.WithTimeout(context.Background(), 10*time.Second)
+	_, _ = execRootScript(cleanCtx, dialRes.Client, sshHardeningCleanupScript, token, newPort, oldPort, srv, 10*time.Second)
+	cancelClean()
+	dialRes.Close()
+
+	// Step F: Sync known_hosts port migration and hardened Vault ServerConfig.
+	if newPort > 0 && newPort != oldPort {
+		_ = MigrateKnownHostPort(m.knownHostsPath(), srv.Host, oldPort, newPort, dialRes.PeerHostKey)
+	}
+	if err := m.store.ApplyHardenedKeyDeploy(srv.ID, keyID, newPort); err != nil {
+		res.Message = fmt.Sprintf("更新本地配置失败: %v", err)
+		return res
+	}
 	res.OK = true
-	res.Message = "公钥已部署到 authorized_keys"
+	if newPort > 0 {
+		res.Message = fmt.Sprintf("已部署 · 端口 %d", finalPort)
+	} else {
+		res.Message = "已部署"
+	}
 	return res
 }
