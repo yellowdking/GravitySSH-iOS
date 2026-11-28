@@ -71,17 +71,12 @@ func TestDeviceKeyProtectorKeyringAndFileFallback(t *testing.T) {
 		t.Fatalf("Unprotect via second instance failed: pt=%q err=%v", pt, err)
 	}
 
-	// 2. Headless fallback: when OS keyring is unavailable, uses 0600 CSPRNG file key (never static!).
-	brokenKeyring := &memDeviceKeyStore{
-		engine:  "Unavailable Keyring",
-		loadErr: errors.New("dbus unavailable"),
-		saveErr: errors.New("dbus unavailable"),
-	}
+	// 2. Headless fallback: when OS keyring is absent, uses 0600 CSPRNG file key (never static!).
 	fileA := filepath.Join(t.TempDir(), "GravitySSH", ".device_key")
 	fileB := filepath.Join(t.TempDir(), "GravitySSH", ".device_key")
 
-	hpA := newDeviceKeyProtector([]deviceKeyStore{brokenKeyring, &fileDeviceKeyStore{pathOverride: fileA}})
-	hpB := newDeviceKeyProtector([]deviceKeyStore{brokenKeyring, &fileDeviceKeyStore{pathOverride: fileB}})
+	hpA := newDeviceKeyProtector([]deviceKeyStore{&fileDeviceKeyStore{pathOverride: fileA}})
+	hpB := newDeviceKeyProtector([]deviceKeyStore{&fileDeviceKeyStore{pathOverride: fileB}})
 
 	ctA, err := hpA.Protect([]byte("vault-key-material"))
 	if err != nil {
@@ -89,6 +84,33 @@ func TestDeviceKeyProtectorKeyringAndFileFallback(t *testing.T) {
 	}
 	if _, err := hpB.Protect([]byte("vault-key-material")); err != nil {
 		t.Fatalf("Protect via file fallback B failed: %v", err)
+	}
+
+	// 2b. Transient OS keyring error MUST fail closed (never mint a split-brain .device_key on Protect or Unprotect).
+	brokenKeyring := &memDeviceKeyStore{
+		engine:  "Locked Keyring",
+		loadErr: errors.New("keychain locked"),
+		saveErr: errors.New("keychain locked"),
+	}
+	splitBrainFile := filepath.Join(t.TempDir(), "GravitySSH", ".device_key")
+	transientP := newDeviceKeyProtector([]deviceKeyStore{brokenKeyring, &fileDeviceKeyStore{pathOverride: splitBrainFile}})
+	if _, err := transientP.Unprotect(ct); err == nil {
+		t.Fatal("expected Unprotect to fail when primary keyring errors")
+	}
+	if _, err := transientP.Protect([]byte("x")); err == nil {
+		t.Fatal("expected Protect to fail closed instead of falling back when primary keyring errors")
+	}
+	if _, err := os.Stat(splitBrainFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no split-brain .device_key created on transient keyring error, stat=%v", err)
+	}
+	// Unprotect on brand-new empty store must also never create .device_key.
+	freshFile := filepath.Join(t.TempDir(), "Fresh", ".device_key")
+	freshP := newDeviceKeyProtector([]deviceKeyStore{&fileDeviceKeyStore{pathOverride: freshFile}})
+	if _, err := freshP.Unprotect(ct); err == nil {
+		t.Fatal("expected Unprotect on missing key store to fail")
+	}
+	if _, err := os.Stat(freshFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected Unprotect never to create .device_key, stat=%v", err)
 	}
 
 	// File permissions must be 0600 and keys across independent installs must be random & distinct.

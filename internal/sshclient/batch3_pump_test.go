@@ -175,6 +175,9 @@ func TestSFTPDownloadPackedGzipStreamAndLiveProgress(t *testing.T) {
 								_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 								return
 							}
+							if r.WantReply {
+								_ = r.Reply(false, nil)
+							}
 						}
 					}(ch, cr)
 				}
