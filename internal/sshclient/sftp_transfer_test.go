@@ -312,3 +312,4 @@ func TestSFTPPipelinedUploadDownloadAndEditorLimits(t *testing.T) {
 		t.Fatalf("expected >1MB read rejection when Stat reports 0, got %v", err)
 	}
 }
+
