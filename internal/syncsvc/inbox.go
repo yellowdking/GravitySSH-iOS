@@ -89,9 +89,12 @@ func (m *Manager) StartWatchInbox(ctx context.Context, store *vault.Store) error
 		m.watchCancel()
 		m.watchCancel = nil
 	}
+	m.watchSeq++
+	mySeq := m.watchSeq
 	watchCtx, cancel := context.WithCancel(ctx)
 	m.watchCancel = cancel
 	m.watchStore = store
+	m.watchParentCtx = ctx
 	m.watchMu.Unlock()
 
 	go func() {
@@ -108,9 +111,10 @@ func (m *Manager) StartWatchInbox(ctx context.Context, store *vault.Store) error
 			return nil
 		})
 		m.watchMu.Lock()
-		if m.watchStore == store {
+		if m.watchSeq == mySeq {
 			m.watchCancel = nil
 			m.watchStore = nil
+			m.watchParentCtx = nil
 		}
 		m.watchMu.Unlock()
 	}()
@@ -121,12 +125,30 @@ func (m *Manager) StartWatchInbox(ctx context.Context, store *vault.Store) error
 func (m *Manager) StopWatchInbox() {
 	m.watchMu.Lock()
 	cancel := m.watchCancel
+	m.watchSeq++
 	m.watchCancel = nil
 	m.watchStore = nil
+	m.watchParentCtx = nil
 	m.watchMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (m *Manager) stopWatchForRelaySwitch(store *vault.Store) (bool, context.Context) {
+	m.watchMu.Lock()
+	wasWatching := m.watchCancel != nil && m.watchStore == store
+	parentCtx := m.watchParentCtx
+	cancel := m.watchCancel
+	m.watchSeq++
+	m.watchCancel = nil
+	m.watchStore = nil
+	m.watchParentCtx = nil
+	m.watchMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return wasWatching, parentCtx
 }
 
 // ApplyInboxItem downloads & verifies part_id=1 via FetchParcel, imports into vault.Store, and ACK-burns the relay item.
