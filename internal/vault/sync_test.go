@@ -273,3 +273,4 @@ func TestVaultSyncMergePreservesSecretsAndPreventsHijack(t *testing.T) {
 		}
 	}
 }
+
