@@ -34,6 +34,7 @@ struct CoreEventEnvelope: Decodable, Sendable {
     let type: String
     let sessionId: String?
     let dataB64: String?
+    let path: String?
     let session: SessionInfo?
     let progress: TransferProgress?
     let items: [SyncInboxItem]?
@@ -266,7 +267,7 @@ final class GravityCoreBridge: @unchecked Sendable {
         }
         return rawJSON
         #else
-        return try invokeStubJSON(method: String(method), payloadJSON: payloadJSON)
+        return try invokeStubJSON(method: method, payloadJSON: payloadJSON)
         #endif
     }
 
@@ -379,6 +380,19 @@ final class GravityCoreBridge: @unchecked Sendable {
             return try ok(true)
         case "listSSHKeys":
             return try ok(stubKeys)
+        case "deploySSHKey":
+            let req = try JSONDecoder().decode(DeployKeyPayload.self, from: pData)
+            if req.newPort != 0 && !(1...65535).contains(req.newPort) {
+                return "{\"ok\":false,\"error\":\"端口无效 (1-65535)\"}"
+            }
+            let ids = req.serverIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if ids.isEmpty {
+                return "{\"ok\":false,\"error\":\"请至少选择一台目标服务器\"}"
+            }
+            let results = ids.map { sid in
+                KeyDeployResult(serverId: sid, serverName: sid, ok: false, message: "服务器配置不存在")
+            }
+            return try ok(results)
         case "listShortcuts":
             return try ok(stubShortcuts)
         case "listOpsTemplates":
