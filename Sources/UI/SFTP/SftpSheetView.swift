@@ -272,7 +272,7 @@ struct SftpSheetView: View {
                 Spacer()
             }
         } else if visibleEntries.isEmpty {
-            AgEmptyState(icon: "folder", title: "空目录", subtitle: showHidden ? nil : "可点右上角眼睛显示隐藏文件")
+            AgEmptyState(icon: "folder", title: "空目录", subtitle: nil)
         } else {
             List {
                 ForEach(visibleEntries) { entry in
@@ -375,7 +375,14 @@ struct SftpSheetView: View {
     }
 
     private func cleanupExportURL() {
-        if let url = exportURL { try? FileManager.default.removeItem(at: url) }
+        if let url = exportURL {
+            let parent = url.deletingLastPathComponent()
+            if parent.lastPathComponent.hasPrefix("export-") {
+                try? FileManager.default.removeItem(at: parent)
+            } else {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
         exportURL = nil
     }
 
