@@ -1,0 +1,22 @@
+# Generated Xcode & build artifacts
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+dist/
+.swiftpm/
+
+# Generated icons (created during CI via scripts/gen_ios_icons.py; zero binary PNGs committed)
+Resources/Assets.xcassets/AppIcon.appiconset/*.png
+
+# Signing secrets & packages
+*.ipa
+*.xcarchive
+*.p12
+*.mobileprovision
+*.keychain*
+
+# OS metadata
+.DS_Store
+Thumbs.db

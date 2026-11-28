@@ -1,2 +1,24 @@
-# GravitySSH-iOS
-GravitySSH for iOS &amp; iPadOS — 极简 SSH / SFTP / 多端同步客户端
+# GravitySSH iOS
+
+iOS / iPadOS client for **GravitySSH** (`iOS 16.0+`, Universal iPhone & iPad), featuring SSH/SFTP management, Jump Host & SOCKS5/HTTP proxy tunneling, host monitoring, local vault lock, and multi-device sync across Windows, macOS, Android, and iOS.
+
+## Key Features
+- **Local Vault**: Keychain-bound local vault + optional Face ID / Touch ID & Master Password lock.
+- **Multi-Device Sync**: Paired device push, offline inbox, QR code & 8-char room transfer over default or self-hosted relay.
+- **SSH & Terminal**: Multi-tab CoreText VT100/xterm-256color terminal, Touchpad cursor engine, Ed25519 / RSA-4096 key generator & deployer, IPv6 + Jump Host & SOCKS5/HTTP proxy, Paste Guard, Keyword Highlighting, and Autocomplete.
+- **SFTP File Manager**: Directory browsing, multi-file upload/download, inline UTF-8 editor (<= 1 MB), archive pack/extract, and octal permissions.
+- **Host Monitor & Templates**: Real-time RTT/CPU/RAM/Disk/Net/Load/GPU strip, shortcuts, and built-in Linux ops presets.
+
+## Self-Hosted Sync Relay (Optional)
+```bash
+docker run --rm -v synctool_data:/data bbplin/synctool:latest init --public-host <公网IP>
+docker run -d --name synctool-relay --restart unless-stopped -p 54843:54843 -v synctool_data:/data bbplin/synctool:latest
+```
+
+## Build (macOS / Xcode 16)
+```bash
+bash scripts/build_xcframework.sh
+python3 scripts/gen_ios_icons.py
+xcodegen generate
+xcodebuild test -project GravitySSH.xcodeproj -scheme GravitySSH -destination "platform=iOS Simulator,name=iPhone 16" CODE_SIGNING_ALLOWED=NO
+```

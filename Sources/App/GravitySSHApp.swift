@@ -1,0 +1,70 @@
+import SwiftUI
+
+@main
+struct GravitySSHApp: App {
+    private static let isRunningUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    @StateObject private var vm = AppViewModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        if !Self.isRunningUnitTests {
+            AgPalette.configureGlobalAppearance()
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            if Self.isRunningUnitTests {
+                AgPalette.bg.ignoresSafeArea()
+            } else {
+                ZStack {
+                    GravityRootView(vm: vm)
+                        .environmentObject(vm)
+
+                    if vm.showPrivacyShield {
+                        PrivacyShieldOverlay()
+                            .transition(.opacity)
+                            .zIndex(999)
+                    }
+                }
+                .preferredColorScheme(.dark)
+                .animation(.easeOut(duration: 0.15), value: vm.showPrivacyShield)
+                .task {
+                    vm.bootstrap()
+                }
+                .onChange(of: scenePhase) { nextPhase in
+                    vm.handleScenePhase(nextPhase)
+                }
+            }
+        }
+    }
+}
+
+private struct PrivacyShieldOverlay: View {
+    var body: some View {
+        ZStack {
+            AgPalette.bg
+                .ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(AgPalette.card)
+                        .frame(width: 64, height: 64)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(AgPalette.borderStrong, lineWidth: 1)
+                        )
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundColor(AgPalette.indigo)
+                }
+
+                Text("GravitySSH")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(AgPalette.textPrimary)
+            }
+        }
+    }
+}
