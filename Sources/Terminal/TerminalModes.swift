@@ -88,6 +88,43 @@ enum TerminalModes {
         return regex.firstMatch(in: rawText, options: [], range: range) != nil
     }
 
+    static func isSecretPrompt(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 240, let last = trimmed.last else { return false }
+        guard last == ":" || last == "：" || last == "?" || last == "？" else { return false }
+        for kw in ["密码", "口令", "验证码", "通行短语", "安全码"] where trimmed.contains(kw) {
+            return true
+        }
+        let low = trimmed.lowercased()
+        for kw in [
+            "password", "passwd", "passphrase", "passcode",
+            "verification code", "authenticator code", "security code",
+            "one-time", "2fa", "mfa", "totp", "hotp",
+            "secret key", "access token", "api key", "private key"
+        ] where low.contains(kw) {
+            return true
+        }
+        return containsASCIIWord(low, "pin") || containsASCIIWord(low, "otp")
+    }
+
+    private static func containsASCIIWord(_ s: String, _ word: String) -> Bool {
+        let bytes = Array(s.utf8), w = Array(word.utf8)
+        guard !w.isEmpty, bytes.count >= w.count else { return false }
+        for i in 0...(bytes.count - w.count) {
+            var match = true
+            for j in 0..<w.count where bytes[i + j] != w[j] { match = false; break }
+            if !match { continue }
+            let leftOK = i == 0 || !isASCIIAlphaNum(bytes[i - 1])
+            let rightOK = (i + w.count == bytes.count) || !isASCIIAlphaNum(bytes[i + w.count])
+            if leftOK && rightOK { return true }
+        }
+        return false
+    }
+
+    private static func isASCIIAlphaNum(_ b: UInt8) -> Bool {
+        (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+    }
+
     private static func rowMatchesNano(_ row: [TerminalCell]) -> Bool {
         rowContainsASCII(row, needle: Array("GNU nano".utf8), ignoreCase: true) ||
             rowContainsASCII(row, needle: Array("^X".utf8), ignoreCase: false) ||
