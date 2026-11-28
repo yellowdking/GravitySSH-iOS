@@ -187,7 +187,7 @@ struct TerminalQuickDrawerSheet: View {
                                 pinned: false,
                                 monoTitle: false
                             ) {
-                                let needsPort = tpl.command.contains("{{SSH_PORT}}") || tpl.presetId.contains("ssh") && tpl.command.contains("22")
+                                let needsPort = tpl.command.contains("{{SSH_PORT}}")
                                 if let activePort = vm.activeSession?.port, activePort > 0 {
                                     sshPortInput = String(activePort)
                                 }
