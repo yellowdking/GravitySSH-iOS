@@ -61,6 +61,19 @@ func TestSFTPDownloadCleanupOnErrorAndOpenFileEvent(t *testing.T) {
 	if _, statErr := os.Stat(partialPath); !os.IsNotExist(statErr) {
 		t.Fatalf("expected truncated file %q to be removed on failure, statErr=%v", partialPath, statErr)
 	}
+
+	// 3. Existing local file must NOT be truncated or deleted when mid-transfer download fails.
+	existingFile := filepath.Join(tmpDir, "keep-me.bin")
+	if err := os.WriteFile(existingFile, []byte("existing-precious-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SFTPDownload("s1", "/large.bin", existingFile); err == nil {
+		t.Fatal("expected mid-transfer download error over existing file")
+	}
+	keptBytes, readErr := os.ReadFile(existingFile)
+	if readErr != nil || string(keptBytes) != "existing-precious-data" {
+		t.Fatalf("expected existing local file preserved on failed SFTPDownload, got %q err=%v", string(keptBytes), readErr)
+	}
 }
 
 func TestSFTPUploadAtomicPreservesExistingAndInvalidatesCacheOnError(t *testing.T) {
