@@ -81,6 +81,12 @@ cpu  700 0 400 400 0 0 0 0
 	if m3.DiskMount != "/mnt/My External Drive" || m3.DiskPercent != 91 {
 		t.Fatalf("expected disk mount with spaces preserved, got mount=%q pct=%.1f", m3.DiskMount, m3.DiskPercent)
 	}
+
+	// Verify /proc/stat guest (f[9]) and guest_nice (f[10]) are NOT double-counted into total.
+	vm1, ok := parseCPULine("cpu  1000 100 200 700 0 0 0 0 500 50")
+	if !ok || vm1.total != 2000 || vm1.idle != 700 {
+		t.Fatalf("expected parseCPULine to sum only f[1..8]=2000 (excluding guest/guest_nice), got %+v", vm1)
+	}
 }
 
 func TestBuildLinuxMetricsCmdCaching(t *testing.T) {
