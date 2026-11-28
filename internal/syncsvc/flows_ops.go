@@ -442,3 +442,4 @@ func (m *Manager) StartReceive(ctx context.Context, store *vault.Store, codeOrUR
 		State:     "waiting_peer",
 	}, nil
 }
+
