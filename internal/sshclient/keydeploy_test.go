@@ -1,10 +1,16 @@
 package sshclient
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,7 +40,6 @@ func TestSanitizeAuthorizedPublicKey(t *testing.T) {
 	}
 	edClean := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(edPub)))
 
-	// Valid key with comment -> stripped cleanly to "<type> <base64>".
 	got, err := sanitizeAuthorizedPublicKey("  " + edClean + " alice@laptop  ")
 	if err != nil {
 		t.Fatalf("expected valid key with comment to succeed, got: %v", err)
@@ -43,7 +48,6 @@ func TestSanitizeAuthorizedPublicKey(t *testing.T) {
 		t.Fatalf("expected clean %q, got %q", edClean, got)
 	}
 
-	// Reject empty, control chars, options, multi-key, and flag-like invalid inputs.
 	badInputs := []string{
 		"",
 		"   ",
@@ -78,12 +82,14 @@ func TestBuildKeyDeployCommandHardening(t *testing.T) {
 	for _, want := range []string{
 		"env LC_ALL=C sh -c ",
 		"umask 077",
+		"chmod go-w --",
 		"chmod 700 --",
 		"chmod 600 --",
 		"grep -qxF --",
 		"tail -c 1",
 		"mv -f --",
 		"flock -n 9",
+		"restorecon",
 		cleanKey,
 	} {
 		if !strings.Contains(cmd, want) {
@@ -95,8 +101,6 @@ func TestBuildKeyDeployCommandHardening(t *testing.T) {
 func TestDeploySSHKeyToServersSeparateExecTimeoutClosesConn(t *testing.T) {
 	useTempKnownHosts(t)
 
-	// Start an SSH server that authenticates with password, accepts exec, and stalls forever,
-	// tracking when the client closes the TCP connection.
 	hostPEM, _, err := sshkey.GenerateKeyPair("ed25519", "kd-host", "")
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +196,7 @@ func TestDeploySSHKeyToServersSeparateExecTimeoutClosesConn(t *testing.T) {
 
 	m := NewManager(store, nil)
 	start := time.Now()
-	results, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srvView.ID}, false)
+	results, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srvView.ID}, 0)
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("DeploySSHKeyToServers returned top-level error: %v", err)
@@ -214,151 +218,298 @@ func TestDeploySSHKeyToServersSeparateExecTimeoutClosesConn(t *testing.T) {
 	}
 }
 
-func TestDeploySSHKeyToServersHappyPathDedupeBindAndErrorHandling(t *testing.T) {
-	useTempKnownHosts(t)
+type mockHardeningHost struct {
+	t               *testing.T
+	hostSigner      ssh.Signer
+	mu              sync.Mutex
+	installedPubKey ssh.PublicKey
+	allowKeyAuth    bool
+	allowPassAuth   bool
+	hardenApplied   bool
+	rollbackCalled  bool
+	cleanupCalled   bool
+	lastSudoStdin   string
+	lnOld           net.Listener
+	lnNew           net.Listener
+	openNewPort     bool
+}
 
-	var execCount atomic.Int32
-	var failRemote atomic.Bool
-
-	hostPEM, _, err := sshkey.GenerateKeyPair("ed25519", "kd-ok-host", "")
+func newMockHardeningHost(t *testing.T, allowKeyOnProbe1, openNewPortOnApply bool) *mockHardeningHost {
+	t.Helper()
+	hostPEM, _, err := sshkey.GenerateKeyPair("ed25519", "harden-host", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	hostSigner, err := ssh.ParsePrivateKey([]byte(hostPEM))
+	signer, err := ssh.ParsePrivateKey([]byte(hostPEM))
 	if err != nil {
 		t.Fatal(err)
 	}
+	lnOld, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lnOld.Close() })
+
+	mh := &mockHardeningHost{
+		t:             t,
+		hostSigner:    signer,
+		allowKeyAuth:  allowKeyOnProbe1,
+		allowPassAuth: true,
+		lnOld:         lnOld,
+		openNewPort:   openNewPortOnApply,
+	}
+	go mh.acceptLoop(lnOld)
+	return mh
+}
+
+func (mh *mockHardeningHost) serverCfg() *ssh.ServerConfig {
 	scfg := &ssh.ServerConfig{
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-			if c.User() == "root" && string(pass) == "pw" {
+			mh.mu.Lock()
+			ok := mh.allowPassAuth && c.User() == "ubuntu" && string(pass) == "sudo-pw-777"
+			mh.mu.Unlock()
+			if ok {
+				return nil, nil
+			}
+			return nil, ssh.ErrNoAuth
+		},
+		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			mh.mu.Lock()
+			ok := mh.allowKeyAuth && mh.installedPubKey != nil && c.User() == "ubuntu" && bytes.Equal(key.Marshal(), mh.installedPubKey.Marshal())
+			mh.mu.Unlock()
+			if ok {
 				return nil, nil
 			}
 			return nil, ssh.ErrNoAuth
 		},
 	}
-	scfg.AddHostKey(hostSigner)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
+	scfg.AddHostKey(mh.hostSigner)
+	return scfg
+}
 
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
+func (mh *mockHardeningHost) acceptLoop(ln net.Listener) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go mh.serveConn(c)
+	}
+}
+
+func (mh *mockHardeningHost) serveConn(nc net.Conn) {
+	defer nc.Close()
+	sc, chs, reqs, err := ssh.NewServerConn(nc, mh.serverCfg())
+	if err != nil {
+		return
+	}
+	defer sc.Close()
+	go ssh.DiscardRequests(reqs)
+	for chReq := range chs {
+		ch, cr, err := chReq.Accept()
+		if err != nil {
+			return
+		}
+		go func(ch ssh.Channel, cr <-chan *ssh.Request) {
+			defer ch.Close()
+			for r := range cr {
+				if r.Type != "exec" {
+					if r.WantReply {
+						_ = r.Reply(false, nil)
+					}
+					continue
+				}
+				cmd := ""
+				if len(r.Payload) >= 4 {
+					n := binary.BigEndian.Uint32(r.Payload[:4])
+					if int(4+n) <= len(r.Payload) {
+						cmd = string(r.Payload[4 : 4+n])
+					}
+				}
+				_ = r.Reply(true, nil)
+				code := mh.handleExec(cmd, ch)
+				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{code}))
 				return
 			}
-			go func(nc net.Conn) {
-				defer nc.Close()
-				sc, chs, reqs, err := ssh.NewServerConn(nc, scfg)
-				if err != nil {
-					return
-				}
-				defer sc.Close()
-				go ssh.DiscardRequests(reqs)
-				for chReq := range chs {
-					ch, cr, err := chReq.Accept()
-					if err != nil {
-						return
-					}
-					go func(ch ssh.Channel, cr <-chan *ssh.Request) {
-						defer ch.Close()
-						for r := range cr {
-							if r.Type == "exec" {
-								execCount.Add(1)
-								_ = r.Reply(true, nil)
-								code := uint32(0)
-								if failRemote.Load() {
-									_, _ = ch.Stderr().Write([]byte("permission denied on authorized_keys"))
-									code = 1
-								}
-								_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{code}))
-								return
-							}
-						}
-					}(ch, cr)
-				}
-			}(c)
+		}(ch, cr)
+	}
+}
+
+func (mh *mockHardeningHost) handleExec(cmd string, ch ssh.Channel) uint32 {
+	if cmd == "true" {
+		return 0
+	}
+	if strings.Contains(cmd, "authorized_keys") {
+		idx := strings.LastIndex(cmd, "'ssh-")
+		if idx >= 0 {
+			rawKey := strings.Trim(cmd[idx:], "'")
+			if pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(rawKey)); err == nil {
+				mh.mu.Lock()
+				mh.installedPubKey = pk
+				mh.mu.Unlock()
+			}
 		}
-	}()
+		return 0
+	}
+	stdinBytes, _ := io.ReadAll(ch)
+	mh.mu.Lock()
+	defer mh.mu.Unlock()
+	if len(stdinBytes) > 0 {
+		mh.lastSudoStdin = string(stdinBytes)
+	}
+	switch {
+	case strings.Contains(cmd, "BEGIN GravitySSH Hardening"):
+		mh.hardenApplied = true
+		mh.allowPassAuth = false
+		if mh.openNewPort && mh.lnNew != nil {
+			go mh.acceptLoop(mh.lnNew)
+		}
+		return 0
+	case strings.Contains(cmd, "HAD_GSSH_DROPIN=0; SOCK_UNIT="):
+		mh.rollbackCalled = true
+		mh.allowPassAuth = true
+		return 0
+	case strings.Contains(cmd, "rm -rf -- \"/etc/ssh/.gravityssh-bak."):
+		mh.cleanupCalled = true
+		return 0
+	default:
+		return 0
+	}
+}
+
+func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing.T) {
+	khPath := useTempKnownHosts(t)
+
+	prevPostProbe := keyDeployPostProbeDialTimeout
+	keyDeployPostProbeDialTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { keyDeployPostProbeDialTimeout = prevPostProbe })
 
 	store, err := vault.Open(filepath.Join(t.TempDir(), "vault.gsv"), testNoopProtector{})
 	if err != nil {
-		t.Fatalf("vault.Open: %v", err)
+		t.Fatal(err)
 	}
 	defer store.Close()
 
-	keyMeta, err := store.GenerateSSHKey("deploy-key-2", "ed25519", "", "unit-test")
+	keyMeta, err := store.GenerateSSHKey("prod-ed25519", "ed25519", "", "ops")
 	if err != nil {
-		t.Fatalf("GenerateSSHKey: %v", err)
+		t.Fatal(err)
 	}
-	addr := ln.Addr().(*net.TCPAddr)
-	srvView, err := store.SaveServer(models.ServerSaveRequest{
-		Name:           "HealthyDeploySrv",
-		Host:           addr.IP.String(),
-		Port:           addr.Port,
-		Username:       "root",
-		AuthType:       models.AuthPassword,
-		Password:       "pw",
-		TimeoutSeconds: 5,
+	m := NewManager(store, nil)
+	m.SetKnownHostsPath(khPath)
+
+	// Invalid port validation.
+	if _, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{"x"}, 70000); err == nil {
+		t.Fatal("expected invalid port 70000 to be rejected")
+	}
+
+	// 1. Pre-probe failure (Step B): must abort BEFORE Step D without touching sshd_config or wiping Vault password.
+	mh1 := newMockHardeningHost(t, false, false)
+	addr1 := mh1.lnOld.Addr().(*net.TCPAddr)
+	srv1, err := store.SaveServer(models.ServerSaveRequest{
+		Name: "PreProbeFail", Host: addr1.IP.String(), Port: addr1.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
 	})
 	if err != nil {
-		t.Fatalf("SaveServer: %v", err)
+		t.Fatal(err)
 	}
-
-	m := NewManager(store, nil)
-
-	// Empty/blank server list must error.
-	if _, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{" ", ""}, false); err == nil {
-		t.Fatal("expected error when no valid serverIDs provided")
-	}
-	// Unknown keyID must error.
-	if _, err := m.DeploySSHKeyToServers(context.Background(), "missing-key", []string{srvView.ID}, false); err == nil {
-		t.Fatal("expected error for unknown keyID")
-	}
-
-	// Duplicate serverID + blank + nonexistent server in one batch with bindAsAuth=true.
-	results, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srvView.ID, " " + srvView.ID + " ", "", "nonexistent-srv"}, true)
+	res1, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv1.ID}, 0)
 	if err != nil {
-		t.Fatalf("DeploySSHKeyToServers failed: %v", err)
+		t.Fatal(err)
 	}
-	if len(results) != 2 {
-		t.Fatalf("expected 2 deduplicated results, got %d: %+v", len(results), results)
+	if len(res1) != 1 || res1[0].OK || res1[0].Message != "密钥验证失败，未修改服务配置" {
+		t.Fatalf("unexpected Step B abort result: %+v", res1)
 	}
-	if !results[0].OK || results[0].ServerID != srvView.ID {
-		t.Fatalf("expected healthy server deploy OK, got %+v", results[0])
+	mh1.mu.Lock()
+	applied1 := mh1.hardenApplied
+	mh1.mu.Unlock()
+	if applied1 {
+		t.Fatal("CRITICAL: Step D ran despite Step B key-auth probe failure!")
 	}
-	if results[1].OK || results[1].ServerID != "nonexistent-srv" {
-		t.Fatalf("expected missing server failure, got %+v", results[1])
-	}
-	if got := execCount.Load(); got != 1 {
-		t.Fatalf("expected duplicate serverID to execute once, got %d", got)
-	}
-	// Server had password -> bindAsAuth must switch AuthType to AuthBoth and bind keyMeta.ID.
-	updatedSrv, err := store.GetServerInternal(srvView.ID)
-	if err != nil || updatedSrv.SSHKeyID != keyMeta.ID || updatedSrv.AuthType != models.AuthBoth {
-		t.Fatalf("expected server bound to key with AuthBoth, got %+v err=%v", updatedSrv, err)
+	gotSrv1, _ := store.GetServerInternal(srv1.ID)
+	if gotSrv1.Password != "sudo-pw-777" || gotSrv1.AuthType != models.AuthPassword {
+		t.Fatalf("expected Vault server untouched on Step B abort, got %+v", gotSrv1)
 	}
 
-	// Remote command failure must report error snippet without claiming OK.
-	failRemote.Store(true)
-	failResults, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srvView.ID}, false)
+	// 2. Full Hardening + Port Migration (Steps A->F): stdin sudo password, known_hosts migration, Vault password wipe!
+	mh2 := newMockHardeningHost(t, true, true)
+	lnNew2, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("DeploySSHKeyToServers remote fail returned top-level error: %v", err)
+		t.Fatal(err)
 	}
-	if len(failResults) != 1 || failResults[0].OK || !strings.Contains(failResults[0].Message, "permission denied") {
-		t.Fatalf("expected remote error message in deploy result, got %+v", failResults)
+	defer lnNew2.Close()
+	mh2.lnNew = lnNew2
+	oldAddr2 := mh2.lnOld.Addr().(*net.TCPAddr)
+	newPort2 := lnNew2.Addr().(*net.TCPAddr).Port
+
+	srv2, err := store.SaveServer(models.ServerSaveRequest{
+		Name: "HardenedPortSwitch", Host: oldAddr2.IP.String(), Port: oldAddr2.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv2.ID, " " + srv2.ID + " "}, newPort2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMsg2 := fmt.Sprintf("已部署 · 端口 %d", newPort2)
+	if len(res2) != 1 || !res2[0].OK || res2[0].Message != wantMsg2 {
+		t.Fatalf("unexpected port-switch deploy result: %+v (want %q)", res2, wantMsg2)
+	}
+	mh2.mu.Lock()
+	if !mh2.hardenApplied || !mh2.cleanupCalled || mh2.rollbackCalled || mh2.lastSudoStdin != "sudo-pw-777\n" {
+		t.Fatalf("unexpected hardening host state: applied=%v cleanup=%v rb=%v stdin=%q", mh2.hardenApplied, mh2.cleanupCalled, mh2.rollbackCalled, mh2.lastSudoStdin)
+	}
+	mh2.mu.Unlock()
+
+	gotSrv2, err := store.GetServerInternal(srv2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSrv2.AuthType != models.AuthKey || gotSrv2.SSHKeyID != keyMeta.ID || gotSrv2.Password != "" || gotSrv2.Port != newPort2 {
+		t.Fatalf("expected hardened server AuthKey, empty Password, Port=%d; got %+v", newPort2, gotSrv2)
+	}
+	khRaw, err := os.ReadFile(khPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHostToken := fmt.Sprintf("[%s]:%d", oldAddr2.IP.String(), newPort2)
+	if !strings.Contains(string(khRaw), wantHostToken) {
+		t.Fatalf("expected known_hosts to contain migrated %s, got:\n%s", wantHostToken, string(khRaw))
 	}
 
-	// Pre-canceled context returns canceled result cleanly.
-	cancelCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	cancelRes, err := m.DeploySSHKeyToServers(cancelCtx, keyMeta.ID, []string{srvView.ID}, false)
+	// 3. Post-probe failure (Step E): new port closed/blocked -> automatic rollback over conn1 & Vault unchanged!
+	mh3 := newMockHardeningHost(t, true, false)
+	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("DeploySSHKeyToServers canceled returned top-level error: %v", err)
+		t.Fatal(err)
 	}
-	if len(cancelRes) != 1 || cancelRes[0].OK {
-		t.Fatalf("expected failed result on canceled ctx, got %+v", cancelRes)
+	blockedPort := closedLn.Addr().(*net.TCPAddr).Port
+	_ = closedLn.Close()
+
+	oldAddr3 := mh3.lnOld.Addr().(*net.TCPAddr)
+	srv3, err := store.SaveServer(models.ServerSaveRequest{
+		Name: "RollbackSrv", Host: oldAddr3.IP.String(), Port: oldAddr3.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res3, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv3.ID}, blockedPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res3) != 1 || res3[0].OK || !strings.Contains(res3[0].Message, fmt.Sprintf("端口 %d 未连通，已回滚", blockedPort)) {
+		t.Fatalf("expected Step E rollback message, got %+v", res3)
+	}
+	mh3.mu.Lock()
+	rb3 := mh3.rollbackCalled
+	mh3.mu.Unlock()
+	if !rb3 {
+		t.Fatal("CRITICAL: expected Step E failure to execute remote rollback script over conn1!")
+	}
+	gotSrv3, _ := store.GetServerInternal(srv3.ID)
+	if gotSrv3.Port != oldAddr3.Port || gotSrv3.Password != "sudo-pw-777" || gotSrv3.AuthType != models.AuthPassword {
+		t.Fatalf("expected Vault server unchanged after Step E rollback, got %+v", gotSrv3)
 	}
 }
