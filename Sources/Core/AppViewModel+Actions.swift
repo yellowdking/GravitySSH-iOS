@@ -4,7 +4,7 @@ private struct ConnectPayload: Codable, Sendable { let serverId: String; let col
 private struct ResizePayload: Codable, Sendable { let sessionId: String; let cols: Int; let rows: Int }
 private struct GenerateKeyPayload: Codable, Sendable { let name: String; let algorithm: String; let passphrase: String; let comment: String }
 private struct ImportKeyPayload: Codable, Sendable { let name: String; let pemContent: String; let passphrase: String; let comment: String }
-private struct DeployKeyPayload: Codable, Sendable { let keyId: String; let serverIds: [String]; let bindAsAuth: Bool }
+struct DeployKeyPayload: Codable, Sendable { let keyId: String; let serverIds: [String]; let newPort: Int }
 private struct ClearHostPayload: Codable, Sendable { let host: String; let port: Int }
 private struct SuggestPayload: Codable, Sendable { let input: String; let serverId: String; let sessionId: String }
 private struct HistoryListPayload: Codable, Sendable { let serverId: String; let limit: Int }
@@ -109,11 +109,12 @@ extension AppViewModel {
         }
     }
 
-    func deployKey(keyId: String, serverIds: [String], bindAsAuth: Bool) async -> [KeyDeployResult] {
+    func deployKey(keyId: String, serverIds: [String], newPort: Int = 0) async -> [KeyDeployResult] {
         do {
-            let results: [KeyDeployResult] = try await core.call("deploySSHKey", DeployKeyPayload(keyId: keyId, serverIds: serverIds, bindAsAuth: bindAsAuth))
+            let results: [KeyDeployResult] = try await core.call("deploySSHKey", DeployKeyPayload(keyId: keyId, serverIds: serverIds, newPort: newPort))
             sshKeys = (try? await core.callEmpty("listSSHKeys")) ?? sshKeys
             servers = (try? await core.callEmpty("listServers")) ?? servers
+            await refreshSSHCache()
             return results
         } catch {
             showToast(error.localizedDescription, isError: true)
@@ -163,12 +164,15 @@ extension AppViewModel {
             controllerRegistry.set(controller, for: info.sessionId)
             terminalControllers[info.sessionId] = controller
             let initialDir = server.defaultRemotePath.isEmpty ? info.homeDir : server.defaultRemotePath
-            sessionCwds[info.sessionId] = initialDir.isEmpty ? "/" : initialDir
+            if sessionCwds[info.sessionId] == nil {
+                sessionCwds[info.sessionId] = initialDir.isEmpty ? "/" : initialDir
+            }
             var finalInfo = info
             finalInfo.currentDir = sessionCwds[info.sessionId] ?? "/"
             if let idx = sessions.firstIndex(where: { $0.sessionId == info.sessionId }) { sessions[idx] = finalInfo }
             else { sessions.append(finalInfo) }
             activeSessionId = info.sessionId
+            if settings.autoOpenSftp { pendingAutoOpenSftpSessionId = info.sessionId }
             await refreshSSHCache()
             servers = (try? await core.callEmpty("listServers")) ?? servers
         } catch {
@@ -184,39 +188,55 @@ extension AppViewModel {
         let existingController = terminalControllers[sessionId]
         let (rows, cols) = existingController?.screenSize() ?? (24, 80)
         sessions[existingIdx].status = "reconnecting"
+        resizeTasks.removeValue(forKey: sessionId)?.cancel()
 
         do {
-            let info: SessionInfo
-            if let reconnected: SessionInfo = try? await core.call("reconnectSession", ResizePayload(sessionId: sessionId, cols: cols, rows: rows)) {
-                info = reconnected
-            } else {
-                let _: Bool? = try? await core.call("disconnectSession", ["sessionId": sessionId])
-                info = try await core.call("connectServer", ConnectPayload(serverId: oldSession.serverId, cols: cols, rows: rows))
-            }
+            let _: Bool? = try? await core.call("disconnectSession", ["sessionId": sessionId])
+            let info: SessionInfo = try await core.call(
+                "connectServer",
+                ConnectPayload(serverId: oldSession.serverId, cols: max(10, cols), rows: max(5, rows))
+            )
 
             let coreBridge = self.core
             let newSid = info.sessionId
             let ctrl = existingController ?? makeTerminalController(sessionId: newSid, cols: cols, rows: rows)
+            if existingController != nil {
+                ctrl.resetForReconnect(notice: "\r\n--- 已重新连接 ---\r\n")
+            }
             ctrl.rebindSession(
                 newSessionId: newSid,
                 onSendData: { data in coreBridge.writeInput(sessionId: newSid, data: data) },
                 onCwdDetected: { [weak self] path in
                     Task { @MainActor [weak self] in self?.handleRemoteCwdChange(sessionId: newSid, path: path) }
+                },
+                onInputLineChanged: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeSessionId == newSid else { return }
+                        if line.isEmpty { self.clearCompletions() }
+                        else { self.fetchCompletions(input: line, sessionId: newSid) }
+                    }
                 }
             )
-            ctrl.resetForReconnect(notice: "\r\n--- 已重新连接 ---\r\n")
 
-            if info.sessionId != sessionId {
+            if newSid != sessionId {
                 controllerRegistry.remove(for: sessionId)
                 terminalControllers.removeValue(forKey: sessionId)
+                sessionMetrics.removeValue(forKey: sessionId)
+                sessionCwds.removeValue(forKey: sessionId)
                 sessions.removeAll { $0.sessionId == sessionId }
             }
-            controllerRegistry.set(ctrl, for: info.sessionId)
-            terminalControllers[info.sessionId] = ctrl
-            sessionCwds[info.sessionId] = info.homeDir.isEmpty ? "/" : info.homeDir
-            if let idx = sessions.firstIndex(where: { $0.sessionId == info.sessionId }) { sessions[idx] = info }
-            else { sessions.append(info) }
-            activeSessionId = info.sessionId
+            controllerRegistry.set(ctrl, for: newSid)
+            terminalControllers[newSid] = ctrl
+            if sessionCwds[newSid] == nil {
+                sessionCwds[newSid] = info.homeDir.isEmpty ? "/" : info.homeDir
+            }
+            var finalInfo = info
+            finalInfo.currentDir = sessionCwds[newSid] ?? "/"
+            if let idx = sessions.firstIndex(where: { $0.sessionId == newSid }) { sessions[idx] = finalInfo }
+            else { sessions.append(finalInfo) }
+            activeSessionId = newSid
+            await refreshSSHCache()
+            servers = (try? await core.callEmpty("listServers")) ?? servers
             showToast("已重新连接")
         } catch {
             if let idx = sessions.firstIndex(where: { $0.sessionId == sessionId }) {
@@ -228,11 +248,13 @@ extension AppViewModel {
     }
 
     func disconnect(sessionId: String) async {
+        resizeTasks.removeValue(forKey: sessionId)?.cancel()
         let _: Bool? = try? await core.call("disconnectSession", ["sessionId": sessionId])
         controllerRegistry.remove(for: sessionId)
         terminalControllers.removeValue(forKey: sessionId)
         sessionMetrics.removeValue(forKey: sessionId)
         sessionCwds.removeValue(forKey: sessionId)
+        if pendingAutoOpenSftpSessionId == sessionId { pendingAutoOpenSftpSessionId = nil }
         sessions.removeAll { $0.sessionId == sessionId }
         if activeSessionId == sessionId { activeSessionId = sessions.last?.sessionId }
         clearCompletions()
@@ -257,7 +279,13 @@ extension AppViewModel {
     func resizeTerminal(sessionId: String, cols: Int, rows: Int) {
         let c = max(10, min(400, cols)); let r = max(5, min(200, rows))
         terminalControllers[sessionId]?.resize(cols: c, rows: r)
-        Task { let _: Bool? = try? await core.call("resizeTerminal", ResizePayload(sessionId: sessionId, cols: c, rows: r)) }
+        resizeTasks[sessionId]?.cancel()
+        resizeTasks[sessionId] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 35_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.resizeTasks.removeValue(forKey: sessionId)
+            let _: Bool? = try? await self.core.call("resizeTerminal", ResizePayload(sessionId: sessionId, cols: c, rows: r))
+        }
     }
 
     func fetchCompletions(input: String, sessionId: String) {
@@ -425,7 +453,7 @@ extension AppViewModel {
         )
     }
 
-    private func handleRemoteCwdChange(sessionId: String, path: String) {
+    func handleRemoteCwdChange(sessionId: String, path: String) {
         updateRemoteCwd(sessionId: sessionId, path: path)
         if settings.sftpFollowTerminal {
             Task { let _: Bool? = try? await core.call("setSessionCWD", ["sessionId": sessionId, "remotePath": path]) }
