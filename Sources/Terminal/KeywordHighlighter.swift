@@ -3,8 +3,8 @@ import Foundation
 enum KeywordHighlighter {
     private static let ansiTokenRegex = try! NSRegularExpression(
         pattern: "(\\u001B\\[[0-9:;<=>?]*[ -/]*[@-~]|" +
-            "\\u001B\\][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)|" +
-            "\\u001B[P_^X][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)|" +
+            "\\u001B\\][^\\u0007\\u001B\\u009C]*(?:\\u0007|\\u009C|\\u001B\\\\)|" +
+            "\\u001B[P_^X][^\\u0007\\u001B\\u009C]*(?:\\u0007|\\u009C|\\u001B\\\\)|" +
             "\\u001B[()*+][ -~]|" +
             "\\u001B[@-OQ-WYZ\\\\])"
     )
@@ -178,7 +178,7 @@ enum KeywordHighlighter {
         var i = 0
         while i < length {
             let ch = ns.character(at: i)
-            if ch == 0x07 || ch == 0x18 || ch == 0x1A {
+            if ch == 0x07 || ch == 0x9C || ch == 0x18 || ch == 0x1A {
                 return i + 1
             }
             if ch == 0x1B && i + 1 < length {

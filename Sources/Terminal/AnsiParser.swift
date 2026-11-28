@@ -88,6 +88,7 @@ final class AnsiParser: @unchecked Sendable {
     private func feedUTF8Byte(_ byte: UInt8) {
         if utf8Needed == 0 {
             if byte < 0x80 { processCodePoint(UInt32(byte)); return }
+            if byte == 0x9C && (state == .osc || state == .strSkip) { processCodePoint(0x9C); return }
             switch byte {
             case 0xC2...0xDF: utf8Needed = 1; utf8Acc = UInt32(byte & 0x1F); utf8LowerBound = 0x80; utf8UpperBound = 0xBF
             case 0xE0: utf8Needed = 2; utf8Acc = UInt32(byte & 0x0F); utf8LowerBound = 0xA0; utf8UpperBound = 0xBF
@@ -134,7 +135,7 @@ final class AnsiParser: @unchecked Sendable {
             else if cp <= 0x7F { state = .esc; handleEsc(UInt8(cp)) }
             else { state = .ground }
         case .strSkip:
-            if cp == 0x07 || cp == 0x18 || cp == 0x1A { state = .ground }
+            if cp == 0x07 || cp == 0x9C || cp == 0x18 || cp == 0x1A { state = .ground }
             else if cp == 0x1B { state = .strSkipEsc }
         case .strSkipEsc:
             if cp == 0x5C { state = .ground }
@@ -214,7 +215,7 @@ final class AnsiParser: @unchecked Sendable {
 
     private func handleOsc(_ cp: UInt32) {
         switch cp {
-        case 0x07: finishOsc(); state = .ground
+        case 0x07, 0x9C: finishOsc(); state = .ground
         case 0x1B: state = .oscEsc
         case 0x18, 0x1A: state = .ground
         default:
