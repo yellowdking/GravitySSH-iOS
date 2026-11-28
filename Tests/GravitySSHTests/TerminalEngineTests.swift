@@ -1,0 +1,181 @@
+import Foundation
+import XCTest
+@testable import GravitySSH
+
+final class TerminalEngineTests: XCTestCase {
+
+    func testAnsiParserSplitUTF8ChunksCJKAndEmojiWidth() {
+        let buffer = TerminalBuffer(initialCols: 20, initialRows: 6)
+        let parser = AnsiParser(buffer: buffer)
+
+        // Feed "中文🚀!" one single byte at a time to verify split-chunk UTF-8 state machine
+        let sample = "中文🚀!"
+        for byte in sample.utf8 {
+            parser.feed(Data([byte]))
+        }
+
+        let snap = buffer.snapshot()
+        XCTAssertEqual(snap.cursorRow, 0)
+        // "中"(2) + "文"(2) + "🚀"(2) + "!"(1) = col 7
+        XCTAssertEqual(snap.cursorCol, 7)
+
+        let row0 = snap.lines[0]
+        XCTAssertEqual(row0[0].displayString(), "中")
+        XCTAssertTrue(row0[0].isWide)
+        XCTAssertTrue(row0[1].isContinuation)
+
+        XCTAssertEqual(row0[2].displayString(), "文")
+        XCTAssertTrue(row0[2].isWide)
+        XCTAssertTrue(row0[3].isContinuation)
+
+        XCTAssertEqual(row0[4].displayString(), "🚀")
+        XCTAssertTrue(row0[4].isWide)
+        XCTAssertTrue(row0[5].isContinuation)
+
+        XCTAssertEqual(row0[6].displayString(), "!")
+        XCTAssertFalse(row0[6].isWide)
+    }
+
+    func testTrueColorSGRDecGraphicsAltScreenAndOsc7Cwd() {
+        var detectedCwd = ""
+        var replies: [String] = []
+        let buffer = TerminalBuffer(initialCols: 40, initialRows: 8)
+        let parser = AnsiParser(
+            buffer: buffer,
+            onCwdChanged: { detectedCwd = $0 },
+            onReply: { replies.append($0) }
+        )
+
+        // 24-bit TrueColor fg/bg + bold + underline
+        parser.feed("\u{1B}[38;2;56;189;248;48;2;15;23;42;1;4mX\u{1B}[0m")
+        let styledCell = buffer.snapshot().lines[0][0]
+        XCTAssertEqual(styledCell.displayString(), "X")
+        XCTAssertEqual(styledCell.fg, TerminalColors.rgb(56, 189, 248))
+        XCTAssertEqual(styledCell.bg, TerminalColors.rgb(15, 23, 42))
+        XCTAssertTrue(styledCell.bold)
+        XCTAssertTrue(styledCell.underline)
+
+        // DEC Special Graphics box drawing
+        parser.feed("\r\n\u{1B}(0lqk\u{1B}(B")
+        let row1 = buffer.snapshot().lines[1]
+        XCTAssertEqual(row1[0].displayString(), "┌")
+        XCTAssertEqual(row1[1].displayString(), "─")
+        XCTAssertEqual(row1[2].displayString(), "┐")
+
+        // Alternate screen ?1049h / ?1049l preserves main buffer
+        parser.feed("\u{1B}[?1049h")
+        XCTAssertTrue(buffer.isAltScreen)
+        parser.feed("ALT-SCREEN-VIM")
+        XCTAssertTrue(buffer.extractPlainText().contains("ALT-SCREEN-VIM"))
+
+        parser.feed("\u{1B}[?1049l")
+        XCTAssertFalse(buffer.isAltScreen)
+        let mainPlain = buffer.extractPlainText()
+        XCTAssertFalse(mainPlain.contains("ALT-SCREEN-VIM"))
+        XCTAssertTrue(mainPlain.contains("┌─┐"))
+
+        // Split OSC 7 remote CWD with percent-encoded UTF-8
+        let oscPart1 = Data("\u{1B}]7;file://server-01/var/log/".utf8)
+        let oscPart2 = Data("%E6%9C%8D%E5%8A%A1\u{07}".utf8)
+        parser.feed(oscPart1)
+        parser.feed(oscPart2)
+        XCTAssertEqual(detectedCwd, "/var/log/服务")
+
+        // Cursor position DSR reply (CSI 6 n)
+        parser.feed("\u{1B}[3;5H\u{1B}[6n")
+        XCTAssertEqual(replies.last, "\u{1B}[3;5R")
+    }
+
+    func testTerminalBufferScrollbackAndResize() {
+        let buffer = TerminalBuffer(initialCols: 20, initialRows: 5, maxScrollback: 100)
+        let parser = AnsiParser(buffer: buffer)
+
+        for idx in 0..<12 {
+            let suffix = idx < 11 ? "\r\n" : ""
+            parser.feed(String(format: "line-%02d%@", idx, suffix))
+        }
+
+        let liveSnap = buffer.snapshot(scrollOffset: 0)
+        XCTAssertEqual(liveSnap.scrollbackSize, 7)
+        XCTAssertTrue(buffer.extractPlainText(scrollOffset: 0).contains("line-11"))
+        XCTAssertTrue(buffer.extractPlainText(scrollOffset: 7).contains("line-00"))
+
+        // Resize height smaller pushes top rows above cursor into scrollback
+        buffer.resize(cols: 16, rows: 3)
+        let resizedSnap = buffer.snapshot(scrollOffset: 0)
+        XCTAssertEqual(resizedSnap.cols, 16)
+        XCTAssertEqual(resizedSnap.rows, 3)
+        XCTAssertGreaterThanOrEqual(resizedSnap.scrollbackSize, 9)
+        XCTAssertTrue(buffer.extractPlainText(scrollOffset: 0).contains("line-11"))
+    }
+
+    func testTouchCursorEngineVelocityModesAndTapSteps() {
+        XCTAssertEqual(TouchCursorMode.allCases.map(\.label), ["自动", "光标", "滚屏"])
+        XCTAssertLessThan(TouchSensitivity.fine.baseScale, TouchSensitivity.standard.baseScale)
+        XCTAssertLessThan(TouchSensitivity.standard.baseScale, TouchSensitivity.fast.baseScale)
+
+        let engine = TouchCursorEngine(sensitivity: .standard)
+        let slow = engine.computeGain(speedPtPerSec: 40)
+        let medium = engine.computeGain(speedPtPerSec: 220)
+        let fast = engine.computeGain(speedPtPerSec: 900)
+        XCTAssertLessThan(slow.gain, medium.gain)
+        XCTAssertLessThan(medium.gain, fast.gain)
+
+        let drag = engine.onDragDelta(
+            dxPt: 48,
+            dyPt: 2,
+            dtSec: 0.016,
+            cellWidthPt: 8,
+            cellHeightPt: 16,
+            axisLock: true
+        )
+        XCTAssertFalse(drag.steps.isEmpty)
+
+        let tapSteps = engine.computeTapToCursorSteps(
+            cursorRow: 2,
+            cursorCol: 3,
+            targetRow: 5,
+            targetCol: 1,
+            screenRows: 24,
+            screenCols: 80
+        )
+        XCTAssertEqual(tapSteps.count, 2)
+
+        let fling = engine.computeFlingSchedule(
+            vxPtPerSec: 950,
+            vyPtPerSec: 0,
+            cellWidthPt: 8,
+            cellHeightPt: 16
+        )
+        XCTAssertFalse(fling.isEmpty)
+    }
+
+    func testPasteGuardBreakoutStripHiddenCharsAndDangerCommands() {
+        // Nested bracketed-paste breakout marker must be stripped iteratively
+        let nestedBreakout = "echo safe \u{1B}[20\u{1B}[201~1~; id"
+        let sanitized = PasteGuard.sanitizePasteText(nestedBreakout)
+        XCTAssertFalse(sanitized.contains("201~"))
+        XCTAssertFalse(sanitized.contains("\u{1B}"))
+
+        // Hidden zero-width + BiDi obfuscating dangerous rm -rf /
+        let obfuscatedDanger = "sudo r\u{200B}m -rf / \u{202E}"
+        let insp1 = PasteGuard.inspect(obfuscatedDanger, bracketedPasteActive: true)
+        XCTAssertTrue(insp1.needsConfirm)
+        XCTAssertTrue(insp1.hasHiddenChars)
+        XCTAssertTrue(insp1.warnings.contains(where: { $0.kind == .hiddenChars }))
+        XCTAssertTrue(insp1.warnings.contains(where: { $0.kind == .danger }))
+        XCTAssertEqual(PasteGuard.stripHiddenChars("a\u{200B}b\u{FEFF}c"), "abc")
+
+        // Pipe-to-shell & Cyrillic homoglyph detection
+        let pipeInsp = PasteGuard.inspect("curl -fsSL https://example.com/install.sh | bash", bracketedPasteActive: true)
+        XCTAssertTrue(pipeInsp.warnings.contains(where: { $0.kind == .pipeShell }))
+
+        let homoglyphInsp = PasteGuard.inspect("ssh root@adm\u{0430}n-host", bracketedPasteActive: true)
+        XCTAssertTrue(homoglyphInsp.warnings.contains(where: { $0.kind == .homoglyph }))
+
+        // Multiline warning only when bracketed paste is inactive
+        let multi = "echo one\necho two"
+        XCTAssertFalse(PasteGuard.inspect(multi, bracketedPasteActive: true).needsConfirm)
+        XCTAssertTrue(PasteGuard.inspect(multi, bracketedPasteActive: false).needsConfirm)
+    }
+}
