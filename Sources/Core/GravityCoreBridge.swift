@@ -148,10 +148,11 @@ final class GravityCoreBridge: @unchecked Sendable {
             #if canImport(GravityCore)
             Self.withMutableCString(sessionId) { sidPtr in
                 var copy = [UInt8](data)
+                let byteLen = Int32(copy.count)
                 copy.withUnsafeMutableBytes { rawBuf in
                     guard let base = rawBuf.baseAddress else { return }
                     let charPtr = base.assumingMemoryBound(to: CChar.self)
-                    _ = GravityCoreWriteInput(sidPtr, charPtr, Int32(copy.count))
+                    _ = GravityCoreWriteInput(sidPtr, charPtr, byteLen)
                 }
             }
             #endif
@@ -265,7 +266,7 @@ final class GravityCoreBridge: @unchecked Sendable {
         }
         return rawJSON
         #else
-        return try invokeStubJSON(method: method, payloadJSON: payloadJSON)
+        return try invokeStubJSON(method: String(method), payloadJSON: payloadJSON)
         #endif
     }
 
