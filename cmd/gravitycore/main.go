@@ -58,6 +58,9 @@ type coreEngine struct {
 	initialized     bool
 	dataDir         string
 	tempDir         string
+	prevTmpDir      string
+	hadPrevTmpDir   bool
+	overrodeTmpDir  bool
 	deviceName      string
 	appVersion      string
 	knownHostsPath  string
@@ -112,26 +115,36 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 		return errJSON(err)
 	}
 
+	// Cleanly tear down any previous engine instance (and restore previous TMPDIR) before re-initializing.
+	e.teardownExisting()
+
 	cleanTemp := strings.TrimSpace(tempDir)
+	var prevTmp string
+	var hadPrevTmp, setTmp bool
 	if cleanTemp != "" {
 		if mkErr := os.MkdirAll(cleanTemp, 0o700); mkErr == nil {
+			prevTmp, hadPrevTmp = os.LookupEnv("TMPDIR")
 			_ = os.Setenv("TMPDIR", cleanTemp)
+			setTmp = true
 		}
 	}
 
 	khPath := filepath.Join(cleanDataDir, "ssh", "known_hosts")
 	if err := os.MkdirAll(filepath.Dir(khPath), 0o700); err != nil {
+		if setTmp {
+			restoreTmpDirEnv(prevTmp, hadPrevTmp)
+		}
 		return errJSON(fmt.Errorf("初始化主机指纹目录失败: %w", err))
 	}
 	sshclient.SetKnownHostsPath(khPath)
 
 	vaultPath := filepath.Join(cleanDataDir, "gsshconfig", "vault.gsv")
 
-	// Cleanly tear down any previous engine instance before re-opening vault.gsv.
-	e.teardownExisting()
-
 	store, err := vault.Open(vaultPath, protector)
 	if err != nil {
+		if setTmp {
+			restoreTmpDirEnv(prevTmp, hadPrevTmp)
+		}
 		return errJSON(fmt.Errorf("初始化保险库失败: %w", err))
 	}
 
@@ -153,6 +166,9 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 	e.initialized = true
 	e.dataDir = cleanDataDir
 	e.tempDir = cleanTemp
+	e.prevTmpDir = prevTmp
+	e.hadPrevTmpDir = hadPrevTmp
+	e.overrodeTmpDir = setTmp
 	e.deviceName = devName
 	e.appVersion = ver
 	e.knownHostsPath = khPath
@@ -170,6 +186,14 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 	return okJSON(store.LockState())
 }
 
+func restoreTmpDirEnv(prev string, hadPrev bool) {
+	if hadPrev {
+		_ = os.Setenv("TMPDIR", prev)
+	} else {
+		_ = os.Unsetenv("TMPDIR")
+	}
+}
+
 func (e *coreEngine) teardownExisting() {
 	e.cancelAllShortcutRuns()
 	if e.syncMgr != nil {
@@ -181,13 +205,23 @@ func (e *coreEngine) teardownExisting() {
 	oldSSH := e.sshMgr
 	oldStore := e.store
 	oldCache := e.syncCache
+	oldPrevTmp := e.prevTmpDir
+	oldHadPrevTmp := e.hadPrevTmpDir
+	oldOverrodeTmp := e.overrodeTmpDir
 	e.bgCancel = nil
 	e.bgCtx = nil
 	e.sshMgr = nil
 	e.store = nil
+	e.overrodeTmpDir = false
+	e.prevTmpDir = ""
+	e.hadPrevTmpDir = false
 	e.syncCache = newSyncPreviewCache()
 	e.initialized = false
 	e.mu.Unlock()
+
+	if oldOverrodeTmp {
+		restoreTmpDirEnv(oldPrevTmp, oldHadPrevTmp)
+	}
 
 	if oldCancel != nil {
 		oldCancel()
