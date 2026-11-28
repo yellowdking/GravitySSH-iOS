@@ -1,6 +1,7 @@
 package sshclient
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,19 +24,87 @@ var sftpInitTimeout = 15 * time.Second
 
 type sessionPipeCloser struct {
 	io.WriteCloser
-	sess *ssh.Session
-	once sync.Once
+	guard *sshSessionGuard
+	once  sync.Once
 }
 
 func (c *sessionPipeCloser) Close() error {
 	var err error
 	c.once.Do(func() {
 		err = c.WriteCloser.Close()
-		if c.sess != nil {
-			_ = c.sess.Close()
+		if c.guard != nil {
+			c.guard.close()
 		}
 	})
 	return err
+}
+
+// sshSessionGuard serializes ssh.Session startup (StdinPipe/StdoutPipe/RequestSubsystem/Start)
+// against asynchronous cancellation (Signal/Close) while ensuring blackholed sessions still close promptly.
+type sshSessionGuard struct {
+	mu        sync.Mutex
+	sess      *ssh.Session
+	aborted   bool
+	closeOnce sync.Once
+}
+
+func newSSHSessionGuard(sess *ssh.Session) *sshSessionGuard {
+	return &sshSessionGuard{sess: sess}
+}
+
+func (g *sshSessionGuard) start(cmd string) error {
+	g.mu.Lock()
+	if g.aborted {
+		g.mu.Unlock()
+		return context.Canceled
+	}
+	err := g.sess.Start(cmd)
+	g.mu.Unlock()
+	return err
+}
+
+func (g *sshSessionGuard) requestSubsystem(name string) error {
+	g.mu.Lock()
+	if g.aborted {
+		g.mu.Unlock()
+		return context.Canceled
+	}
+	err := g.sess.RequestSubsystem(name)
+	g.mu.Unlock()
+	return err
+}
+
+func (g *sshSessionGuard) close() {
+	if g == nil || g.sess == nil {
+		return
+	}
+	g.closeOnce.Do(func() {
+		_ = g.sess.Close()
+	})
+}
+
+func (g *sshSessionGuard) abort() {
+	if g == nil || g.sess == nil {
+		return
+	}
+	go func() {
+		acquired := make(chan struct{})
+		go func() {
+			g.mu.Lock()
+			g.aborted = true
+			g.mu.Unlock()
+			close(acquired)
+		}()
+		select {
+		case <-acquired:
+			_ = g.sess.Signal(ssh.SIGKILL)
+			g.close()
+		case <-time.After(25 * time.Millisecond):
+			// Startup is stalled in channel request I/O; close channel to unblock it.
+			g.close()
+			<-acquired
+		}
+	}()
 }
 
 func newSFTPClient(cli *ssh.Client) (*sftp.Client, error) {
@@ -59,6 +128,17 @@ func newSFTPClientWithContext(ctx context.Context, cli *ssh.Client) (*sftp.Clien
 	if err != nil {
 		return nil, err
 	}
+	wr, err := sshSess.StdinPipe()
+	if err != nil {
+		_ = sshSess.Close()
+		return nil, err
+	}
+	rd, err := sshSess.StdoutPipe()
+	if err != nil {
+		_ = sshSess.Close()
+		return nil, err
+	}
+	guard := newSSHSessionGuard(sshSess)
 
 	type initResult struct {
 		client *sftp.Client
@@ -66,24 +146,12 @@ func newSFTPClientWithContext(ctx context.Context, cli *ssh.Client) (*sftp.Clien
 	}
 	ch := make(chan initResult, 1)
 	go func() {
-		wr, err := sshSess.StdinPipe()
-		if err != nil {
-			_ = sshSess.Close()
+		if err := guard.requestSubsystem("sftp"); err != nil {
+			guard.close()
 			ch <- initResult{err: err}
 			return
 		}
-		rd, err := sshSess.StdoutPipe()
-		if err != nil {
-			_ = sshSess.Close()
-			ch <- initResult{err: err}
-			return
-		}
-		if err := sshSess.RequestSubsystem("sftp"); err != nil {
-			_ = sshSess.Close()
-			ch <- initResult{err: err}
-			return
-		}
-		wrappedWr := &sessionPipeCloser{WriteCloser: wr, sess: sshSess}
+		wrappedWr := &sessionPipeCloser{WriteCloser: wr, guard: guard}
 		sc, err := sftp.NewClientPipe(
 			rd,
 			wrappedWr,
@@ -117,7 +185,7 @@ func newSFTPClientWithContext(ctx context.Context, cli *ssh.Client) (*sftp.Clien
 		}
 		return res.client, nil
 	case <-ctx.Done():
-		abortSSHSession(sshSess)
+		guard.abort()
 		return nil, ctx.Err()
 	}
 }
@@ -229,9 +297,6 @@ func (b *boundedBuffer) String() string {
 	return string(b.buf)
 }
 
-// newSessionWithContext opens an SSH session bounded by ctx so a stalled SSH
-// transport cannot block callers indefinitely. If ctx expires before NewSession
-// returns, any eventually opened session is closed cleanly.
 func newSessionWithContext(ctx context.Context, client *ssh.Client) (*ssh.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -269,8 +334,6 @@ func newSessionWithContext(ctx context.Context, client *ssh.Client) (*ssh.Sessio
 	}
 }
 
-// abortSSHSession sends SIGKILL and closes the SSH session asynchronously so
-// callers can return immediately even on a blackholed link or stuck remote command.
 func abortSSHSession(sess *ssh.Session) {
 	if sess == nil {
 		return
@@ -281,9 +344,11 @@ func abortSSHSession(sess *ssh.Session) {
 	}()
 }
 
-// runSSHExec executes cmd over client with context and optional timeout cancellation,
-// returning promptly on cancellation/timeout even if the remote peer stalls or blackholes.
 func runSSHExec(ctx context.Context, client *ssh.Client, cmd string, timeout time.Duration, combined bool) ([]byte, error) {
+	return runSSHExecWithStdin(ctx, client, cmd, nil, timeout, combined)
+}
+
+func runSSHExecWithStdin(ctx context.Context, client *ssh.Client, cmd string, stdinData []byte, timeout time.Duration, combined bool) ([]byte, error) {
 	if client == nil {
 		return nil, errors.New("SSH 连接未就绪")
 	}
@@ -302,19 +367,28 @@ func runSSHExec(ctx context.Context, client *ssh.Client, cmd string, timeout tim
 		return nil, err
 	}
 
+	buf := newBoundedBuffer(maxSSHExecOutputBytes, combined)
+	sshSess.Stdout = buf
+	if combined {
+		sshSess.Stderr = buf
+	}
+	if len(stdinData) > 0 {
+		sshSess.Stdin = bytes.NewReader(stdinData)
+	}
+	guard := newSSHSessionGuard(sshSess)
+
 	type execResult struct {
 		out []byte
 		err error
 	}
 	resCh := make(chan execResult, 1)
 	go func() {
-		defer sshSess.Close()
-		buf := newBoundedBuffer(maxSSHExecOutputBytes, combined)
-		sshSess.Stdout = buf
-		if combined {
-			sshSess.Stderr = buf
+		defer guard.close()
+		if startErr := guard.start(cmd); startErr != nil {
+			resCh <- execResult{out: buf.Bytes(), err: startErr}
+			return
 		}
-		runErr := sshSess.Run(cmd)
+		runErr := sshSess.Wait()
 		resCh <- execResult{out: buf.Bytes(), err: runErr}
 	}()
 
@@ -325,7 +399,7 @@ func runSSHExec(ctx context.Context, client *ssh.Client, cmd string, timeout tim
 		}
 		return res.out, res.err
 	case <-execCtx.Done():
-		abortSSHSession(sshSess)
+		guard.abort()
 		return nil, execCtx.Err()
 	}
 }
