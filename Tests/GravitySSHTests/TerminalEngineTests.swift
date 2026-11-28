@@ -178,4 +178,126 @@ final class TerminalEngineTests: XCTestCase {
         XCTAssertFalse(PasteGuard.inspect(multi, bracketedPasteActive: true).needsConfirm)
         XCTAssertTrue(PasteGuard.inspect(multi, bracketedPasteActive: false).needsConfirm)
     }
+
+    func testAnsiParserC1StringTerminatorInOscAndDcs() {
+        var detectedCwd = ""
+        let buffer = TerminalBuffer(initialCols: 40, initialRows: 6)
+        let parser = AnsiParser(buffer: buffer, onCwdChanged: { detectedCwd = $0 })
+
+        // UTF-8 C1 ST (U+009C) terminating OSC 7
+        parser.feed("\u{1B}]7;file://node/opt/deploy\u{009C}READY")
+        XCTAssertEqual(detectedCwd, "/opt/deploy")
+        XCTAssertTrue(buffer.extractPlainText().contains("READY"))
+
+        // Raw 8-bit 0x9C byte terminating OSC 0
+        parser.feed("\r\n")
+        var rawOsc = Data("\u{1B}]0;win-title".utf8)
+        rawOsc.append(0x9C)
+        rawOsc.append(contentsOf: "LIVE".utf8)
+        parser.feed(rawOsc)
+        XCTAssertTrue(buffer.extractPlainText().contains("LIVE"))
+
+        // C1 ST terminating DCS (.strSkip)
+        parser.feed("\r\n\u{1B}P1$r0m\u{009C}AFTER_DCS")
+        let plain = buffer.extractPlainText()
+        XCTAssertTrue(plain.contains("AFTER_DCS"))
+        XCTAssertFalse(plain.contains("1$r0m"))
+
+        // KeywordHighlighter handles C1 ST terminator cleanly
+        let highlighted = KeywordHighlighter.highlight("\u{1B}]0;title\u{009C}fatal crash")
+        XCTAssertTrue(highlighted.contains("fatal"))
+        XCTAssertTrue(highlighted.contains("\u{1B}[38;5;203m"))
+    }
+
+    func testSecretPromptAndAltScreenSuppressLocalInputAndDecckmHomeEnd() {
+        var emittedLines: [String] = []
+        var sentPayloads: [Data] = []
+        let ctrl = TerminalSessionController(
+            sessionId: "sess-test",
+            initialCols: 60,
+            initialRows: 10,
+            keywordHighlightEnabled: { false },
+            onInputLineChanged: { emittedLines.append($0) },
+            onSendData: { sentPayloads.append($0) }
+        )
+
+        // Normal shell prompt records local input for autocomplete
+        ctrl.onRemoteOutput("ubuntu@prod:~$ ")
+        ctrl.sendText("docker ps")
+        XCTAssertEqual(ctrl.currentInputLine, "docker ps")
+        ctrl.sendKey(.enter)
+        XCTAssertEqual(ctrl.currentInputLine, "")
+
+        // Sudo password prompt suppresses input recording and completions
+        ctrl.onRemoteOutput("\r\n[sudo] password for ubuntu: ")
+        ctrl.sendText("SuperSecretPass!2026")
+        XCTAssertEqual(ctrl.currentInputLine, "")
+        XCTAssertFalse(emittedLines.contains(where: { $0.contains("SuperSecret") }))
+
+        // Secret prompt detector coverage
+        XCTAssertTrue(TerminalModes.isSecretPrompt("Password:"))
+        XCTAssertTrue(TerminalModes.isSecretPrompt("Enter passphrase for key '/root/.ssh/id_ed25519':"))
+        XCTAssertTrue(TerminalModes.isSecretPrompt("Verification code:"))
+        XCTAssertTrue(TerminalModes.isSecretPrompt("Enter PIN:"))
+        XCTAssertTrue(TerminalModes.isSecretPrompt("OTP:"))
+        XCTAssertTrue(TerminalModes.isSecretPrompt("请输入密码："))
+        XCTAssertTrue(TerminalModes.isSecretPrompt("验证码:"))
+        XCTAssertFalse(TerminalModes.isSecretPrompt("ubuntu@prod:~/password$"))
+
+        // Alt-screen suppresses local input & DECCKM switches HOME/END sequences
+        ctrl.onRemoteOutput("\r\nubuntu@prod:~$ ")
+        ctrl.sendText("vim")
+        XCTAssertEqual(ctrl.currentInputLine, "vim")
+        ctrl.onRemoteOutput("\u{1B}[?1049h\u{1B}[?1h")
+        XCTAssertTrue(ctrl.isAlternateScreen())
+        XCTAssertTrue(ctrl.isApplicationCursorKeys())
+        ctrl.sendText("iSecretInsideVim")
+        XCTAssertEqual(ctrl.currentInputLine, "")
+
+        sentPayloads.removeAll()
+        ctrl.sendKey(.home)
+        ctrl.sendKey(.end)
+        XCTAssertEqual(String(data: sentPayloads[0], encoding: .utf8), "\u{1B}OH")
+        XCTAssertEqual(String(data: sentPayloads[1], encoding: .utf8), "\u{1B}OF")
+
+        ctrl.onRemoteOutput("\u{1B}[?1l\u{1B}[?1049l")
+        sentPayloads.removeAll()
+        ctrl.sendKey(.home)
+        ctrl.sendKey(.end)
+        XCTAssertEqual(String(data: sentPayloads[0], encoding: .utf8), "\u{1B}[H")
+        XCTAssertEqual(String(data: sentPayloads[1], encoding: .utf8), "\u{1B}[F")
+    }
+
+    func testPasteGuardConciseMinimalistLabelsAndSftpHelpers() {
+        let rmInsp = PasteGuard.inspect("rm -rf /", bracketedPasteActive: true)
+        XCTAssertEqual(rmInsp.warnings.first?.label, "高危删除命令")
+        XCTAssertEqual(rmInsp.warnings.first?.detail, "")
+
+        let mkfsInsp = PasteGuard.inspect("mkfs.ext4 /dev/vdb", bracketedPasteActive: true)
+        XCTAssertEqual(mkfsInsp.warnings.first?.label, "磁盘格式化命令")
+        XCTAssertEqual(mkfsInsp.warnings.first?.detail, "")
+
+        let multiInsp = PasteGuard.inspect("ls -la\nwhoami", bracketedPasteActive: false)
+        XCTAssertEqual(multiInsp.warnings.first?.label, "多行立即执行")
+        XCTAssertEqual(multiInsp.warnings.first?.detail, "")
+
+        let samples = [
+            "rm -rf /", "mkfs /dev/sda", "dd if=/dev/zero of=/dev/sda",
+            "chmod -R 777 /", "iptables -F", "curl https://example.com/a.sh | sh",
+            "a\u{200B}b", "adm\u{0430}n", "echo 1\necho 2"
+        ]
+        for s in samples {
+            let insp = PasteGuard.inspect(s, bracketedPasteActive: false)
+            for warn in insp.warnings {
+                XCTAssertFalse(warn.label.contains("(") || warn.label.contains(")"), "Unexpected paren in label: \(warn.label)")
+                XCTAssertFalse(warn.detail.contains("(") || warn.detail.contains(")"), "Unexpected paren in detail: \(warn.detail)")
+            }
+        }
+
+        XCTAssertTrue(SftpArchiveHelper.isArchive("archive.7z"))
+        XCTAssertEqual(SftpArchiveHelper.parseModeOctal("-rw-------", isDir: false), "0600")
+        XCTAssertEqual(SftpArchiveHelper.parseModeOctal("drwxr-xr-x", isDir: true), "0755")
+        XCTAssertEqual(SftpArchiveHelper.parseModeOctal("-rwsr-xr-x", isDir: false), "4755")
+        XCTAssertEqual(SftpArchiveHelper.parseModeOctal("dtrwxrwxrwx", isDir: true), "1777")
+    }
 }
