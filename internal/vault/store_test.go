@@ -323,3 +323,4 @@ func TestMarkServerConnectedAndShortcutUseCoalesceAndBindKey(t *testing.T) {
 		t.Fatalf("expected UseCount=2 persisted, got %d", gotUse)
 	}
 }
+
