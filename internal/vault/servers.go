@@ -369,6 +369,37 @@ func (s *Store) BindSSHKeyToServer(serverID, keyID string) error {
 	return fmt.Errorf("服务器不存在: %s", serverID)
 }
 
+// ApplyHardenedKeyDeploy binds keyID, switches AuthType to AuthKey, wipes plaintext
+// Password, and optionally updates Port (1..65535) atomically after remote hardening succeeds.
+func (s *Store) ApplyHardenedKeyDeploy(serverID, keyID string, newPort int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errVaultClosed
+	}
+	if s.locked {
+		return errVaultLocked
+	}
+	for i := range s.data.Servers {
+		if s.data.Servers[i].ID == serverID {
+			prev := s.data.Servers[i]
+			s.data.Servers[i].SSHKeyID = strings.TrimSpace(keyID)
+			s.data.Servers[i].AuthType = models.AuthKey
+			s.data.Servers[i].Password = ""
+			if newPort >= 1 && newPort <= 65535 {
+				s.data.Servers[i].Port = newPort
+			}
+			s.data.Servers[i].UpdatedAt = time.Now()
+			if err := s.saveLocked(); err != nil {
+				s.data.Servers[i] = prev
+				return err
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("服务器不存在: %s", serverID)
+}
+
 func (s *Store) MarkServerConnected(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
