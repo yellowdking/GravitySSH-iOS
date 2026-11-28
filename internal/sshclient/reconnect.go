@@ -2,7 +2,6 @@ package sshclient
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"io"
 	"sync/atomic"
@@ -22,11 +21,6 @@ var (
 	pumpReadBufSize       = 32 * 1024
 )
 
-// SetSuspended toggles XNU background suspension awareness on Manager.
-// While suspended == true, keepAliveLoop pauses probe dispatches and ignores
-// in-flight timeout failures so kernel timer freezes never kill live SSH sessions.
-// When SetSuspended(false) is called, an immediate async keepalive@openssh.com
-// probe is fired on every active connected session.
 func (m *Manager) SetSuspended(suspended bool) {
 	if m == nil {
 		return
@@ -52,12 +46,33 @@ func (m *Manager) SetSuspended(suspended bool) {
 	}
 }
 
-// IsSuspended reports whether the manager is currently marked suspended.
 func (m *Manager) IsSuspended() bool {
 	if m == nil {
 		return false
 	}
 	return m.suspended.Load()
+}
+
+func waitInFlightKeepAliveClear(sess *sessionState, stopCh <-chan struct{}, maxWait time.Duration) bool {
+	if !sess.keepAliveInFlight.Load() {
+		return true
+	}
+	deadline := time.Now().Add(maxWait)
+	ticker := time.NewTicker(15 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if !sess.keepAliveInFlight.Load() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return !sess.keepAliveInFlight.Load()
+		}
+		select {
+		case <-stopCh:
+			return true
+		case <-ticker.C:
+		}
+	}
 }
 
 func (m *Manager) probeOnResume(sess *sessionState, seq uint64) {
@@ -73,22 +88,62 @@ func (m *Manager) probeOnResume(sess *sessionState, seq uint64) {
 		return
 	}
 
-	err := sendKeepAliveProbe(client, stopCh, wakeProbeTimeout, &sess.keepAliveInFlight)
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, errProbeInFlight) {
+	err := sendKeepAliveProbeWithStart(client, stopCh, wakeProbeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
+	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 	if m.suspended.Load() || m.resumeSeq.Load() != seq {
 		return
 	}
-	// Perform one quick confirmation probe before marking the session dead so transient
-	// cellular/Wi-Fi handoff jitter does not drop a recoverable socket prematurely.
-	err2 := sendKeepAliveProbe(client, stopCh, wakeProbeTimeout, &sess.keepAliveInFlight)
-	if err2 == nil || errors.Is(err2, context.Canceled) || errors.Is(err2, errProbeInFlight) {
+
+	if errors.Is(err, errProbeInFlight) {
+		startedNano := sess.keepAliveStartedAt.Load()
+		if startedNano > 0 && time.Since(time.Unix(0, startedNano)) >= wakeProbeTimeout {
+			// Pre-suspend probe has already hung past wakeProbeTimeout on a dead socket; force-close & disconnect.
+			_ = client.Close()
+			m.markDisconnected(sess, "连接心跳超时，会话已断开")
+			return
+		}
+		rem := wakeProbeTimeout
+		if startedNano > 0 {
+			if elapsed := time.Since(time.Unix(0, startedNano)); elapsed > 0 && elapsed < wakeProbeTimeout {
+				rem = wakeProbeTimeout - elapsed
+			}
+		}
+		if !waitInFlightKeepAliveClear(sess, stopCh, rem) {
+			if m.suspended.Load() || m.resumeSeq.Load() != seq {
+				return
+			}
+			_ = client.Close()
+			m.markDisconnected(sess, "连接心跳超时，会话已断开")
+			return
+		}
+		if m.suspended.Load() || m.resumeSeq.Load() != seq {
+			return
+		}
+	} else if sess.keepAliveInFlight.Load() {
+		// Our first wake probe timed out and is still blocked in SendRequest; give it one confirmation window.
+		if !waitInFlightKeepAliveClear(sess, stopCh, wakeProbeTimeout) {
+			if m.suspended.Load() || m.resumeSeq.Load() != seq {
+				return
+			}
+			_ = client.Close()
+			m.markDisconnected(sess, "连接心跳超时，会话已断开")
+			return
+		}
+		if m.suspended.Load() || m.resumeSeq.Load() != seq {
+			return
+		}
+	}
+
+	err2 := sendKeepAliveProbeWithStart(client, stopCh, wakeProbeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
+	if err2 == nil || errors.Is(err2, context.Canceled) {
 		return
 	}
 	if m.suspended.Load() || m.resumeSeq.Load() != seq {
 		return
 	}
+	_ = client.Close()
 	m.markDisconnected(sess, "连接心跳超时，会话已断开")
 }
 
@@ -132,10 +187,7 @@ func (m *Manager) pumpOutput(sessionID string, r io.Reader, rec *CommandRecorder
 		if len(pending) == 0 {
 			return
 		}
-		m.emit("terminal:data", map[string]string{
-			"sessionId": sessionID,
-			"data":      base64.StdEncoding.EncodeToString(pending),
-		})
+		m.emitTerminalData(sessionID, pending)
 		if cap(pending) > pumpBatchMaxBytes*2 {
 			pending = nil
 		} else {
@@ -156,10 +208,7 @@ func (m *Manager) pumpOutput(sessionID string, r io.Reader, rec *CommandRecorder
 				rec.FeedOutput(chunk)
 			}
 			if len(pending) == 0 && len(chunkCh) == 0 && (lastFlush.IsZero() || time.Since(lastFlush) >= pumpBatchWindow) {
-				m.emit("terminal:data", map[string]string{
-					"sessionId": sessionID,
-					"data":      base64.StdEncoding.EncodeToString(chunk),
-				})
+				m.emitTerminalData(sessionID, chunk)
 				lastFlush = time.Now()
 				continue
 			}
@@ -184,13 +233,20 @@ func (m *Manager) pumpOutput(sessionID string, r io.Reader, rec *CommandRecorder
 }
 
 func (m *Manager) sendTerminalText(sessionID, text string) {
-	m.emit("terminal:data", map[string]string{
-		"sessionId": sessionID,
-		"data":      base64.StdEncoding.EncodeToString([]byte(text)),
-	})
+	m.emitTerminalData(sessionID, []byte(text))
 }
 
 func sendKeepAliveProbe(client *ssh.Client, stopCh <-chan struct{}, timeout time.Duration, inFlight *atomic.Bool) error {
+	return sendKeepAliveProbeWithStart(client, stopCh, timeout, inFlight, nil)
+}
+
+func sendKeepAliveProbeWithStart(
+	client *ssh.Client,
+	stopCh <-chan struct{},
+	timeout time.Duration,
+	inFlight *atomic.Bool,
+	startedAt *atomic.Int64,
+) error {
 	select {
 	case <-stopCh:
 		return context.Canceled
@@ -199,11 +255,19 @@ func sendKeepAliveProbe(client *ssh.Client, stopCh <-chan struct{}, timeout time
 	if inFlight != nil && !inFlight.CompareAndSwap(false, true) {
 		return errProbeInFlight
 	}
+	if startedAt != nil {
+		startedAt.Store(time.Now().UnixNano())
+	}
 	errCh := make(chan error, 1)
 	go func() {
-		if inFlight != nil {
-			defer inFlight.Store(false)
-		}
+		defer func() {
+			if startedAt != nil {
+				startedAt.Store(0)
+			}
+			if inFlight != nil {
+				inFlight.Store(false)
+			}
+		}()
 		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
 		errCh <- err
 	}()
@@ -248,7 +312,7 @@ func (m *Manager) keepAliveLoop(sess *sessionState, stopCh chan struct{}, interv
 				return
 			}
 			seq := m.resumeSeq.Load()
-			err := sendKeepAliveProbe(client, stopCh, keepAliveProbeTimeout, &sess.keepAliveInFlight)
+			err := sendKeepAliveProbeWithStart(client, stopCh, keepAliveProbeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
 			if errors.Is(err, context.Canceled) {
 				return
 			}
@@ -260,6 +324,7 @@ func (m *Manager) keepAliveLoop(sess *sessionState, stopCh chan struct{}, interv
 			if err != nil {
 				failures++
 				if failures >= maxKeepAliveFailures {
+					_ = client.Close()
 					m.markDisconnected(sess, "连接心跳超时，会话已断开")
 					return
 				}
