@@ -21,6 +21,7 @@ const (
 type CoreEventEnvelope struct {
 	Type      string                   `json:"type"`
 	SessionID string                   `json:"sessionId,omitempty"`
+	Path      string                   `json:"path,omitempty"`
 	DataB64   string                   `json:"dataB64,omitempty"`
 	Session   *models.SessionInfo      `json:"session,omitempty"`
 	Progress  *models.TransferProgress `json:"progress,omitempty"`
@@ -200,6 +201,15 @@ func (q *eventQueue) waitJSON(timeoutMs, maxBatch int) string {
 	return string(raw)
 }
 
+// EmitTerminalData implements sshclient.TerminalDataSink to enqueue raw PTY chunks
+// directly without intermediate Base64 encode/decode allocations.
+func (e *coreEngine) EmitTerminalData(sessionID string, chunk []byte) {
+	if sessionID == "" || len(chunk) == 0 {
+		return
+	}
+	e.events.pushTerminalData(sessionID, chunk)
+}
+
 // Emit implements sshclient.EventSink for coreEngine.
 func (e *coreEngine) Emit(eventName string, data ...any) {
 	if len(data) == 0 {
@@ -214,6 +224,18 @@ func (e *coreEngine) Emit(eventName string, data ...any) {
 				if decoded, err := base64.StdEncoding.DecodeString(b64); err == nil && len(decoded) > 0 {
 					e.events.pushTerminalData(sid, decoded)
 				}
+			}
+		}
+	case "session:cwd":
+		if m, ok := data[0].(map[string]string); ok {
+			sid := m["sessionId"]
+			p := m["path"]
+			if sid != "" && p != "" {
+				e.events.pushEnvelope(CoreEventEnvelope{
+					Type:      "session:cwd",
+					SessionID: sid,
+					Path:      p,
+				})
 			}
 		}
 	case "session:status":
