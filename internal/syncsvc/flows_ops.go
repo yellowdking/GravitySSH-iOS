@@ -87,8 +87,11 @@ func (m *Manager) SendToDevice(ctx context.Context, store *vault.Store, deviceID
 			return
 		}
 		m.updateFlow(sess, func(st *models.SyncFlowStatus) bool {
+			if st.State == "cancelled" {
+				return false
+			}
 			st.State = "completed"
-			st.Message = "对方已接收并校验完成"
+			st.Message = "已发送"
 			return true
 		})
 	}()
@@ -140,6 +143,9 @@ func (m *Manager) StartDeviceBind(ctx context.Context, store *vault.Store, mode 
 		}
 		pd := toSyncPairedDevice(*card)
 		m.updateFlow(sess, func(st *models.SyncFlowStatus) bool {
+			if st.State == "cancelled" {
+				return false
+			}
 			st.State = "completed"
 			st.PairedDevice = &pd
 			st.Message = "设备双向配对成功"
@@ -237,11 +243,18 @@ func (m *Manager) AcceptDeviceBind(ctx context.Context, store *vault.Store, code
 		}
 		// Persist embedded custom relay only AFTER cryptographic handshake & card verification succeed!
 		if hasRelay && embeddedRelay != nil {
+			wasWatching, parentCtx := m.stopWatchForRelaySwitch(store)
 			_ = ks.SetCustomRelay(embeddedRelay)
 			m.resetActiveClient()
+			if wasWatching && parentCtx != nil && parentCtx.Err() == nil && !store.IsLocked() {
+				_ = m.StartWatchInbox(parentCtx, store)
+			}
 		}
 		pd := toSyncPairedDevice(*card)
 		m.updateFlow(sess, func(st *models.SyncFlowStatus) bool {
+			if st.State == "cancelled" {
+				return false
+			}
 			st.State = "completed"
 			st.PairedDevice = &pd
 			st.Message = "设备双向配对成功"
@@ -305,8 +318,11 @@ func (m *Manager) StartOneShotSend(ctx context.Context, store *vault.Store, mode
 			return
 		}
 		m.updateFlow(sess, func(st *models.SyncFlowStatus) bool {
+			if st.State == "cancelled" {
+				return false
+			}
 			st.State = "completed"
-			st.Message = "对端已成功接收并完成解密校验"
+			st.Message = "已发送"
 			return true
 		})
 	}()
@@ -377,6 +393,10 @@ func (m *Manager) StartReceive(ctx context.Context, store *vault.Store, codeOrUR
 			if decErr != nil {
 				return decErr
 			}
+			if flowCtx.Err() != nil || store.IsLocked() || sess.snapshot().State == "cancelled" {
+				ZeroSyncBundle(&bundle)
+				return context.Canceled
+			}
 			if m.stageFn == nil {
 				ZeroSyncBundle(&bundle)
 				return errors.New("预览缓存尚未初始化")
@@ -393,15 +413,26 @@ func (m *Manager) StartReceive(ctx context.Context, store *vault.Store, codeOrUR
 			OnProgress:   m.makeProgressCallback(sess),
 		})
 		if recvErr != nil {
+			if stagedPreview != nil && stagedPreview.PreviewID != "" {
+				m.clearPreview(stagedPreview.PreviewID)
+			}
 			m.finishFlowWithError(sess, flowCtx, recvErr)
 			return
 		}
+		wasCancelled := false
 		m.updateFlow(sess, func(st *models.SyncFlowStatus) bool {
+			if st.State == "cancelled" {
+				wasCancelled = true
+				return false
+			}
 			st.State = "ready_preview"
 			st.Preview = stagedPreview
-			st.Message = "已安全接收并解密同步包，请选择导入方式"
+			st.Message = ""
 			return true
 		})
+		if wasCancelled && stagedPreview != nil && stagedPreview.PreviewID != "" {
+			m.clearPreview(stagedPreview.PreviewID)
+		}
 	}()
 
 	return models.SyncFlowSession{
