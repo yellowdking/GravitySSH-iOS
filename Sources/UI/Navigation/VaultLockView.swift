@@ -10,12 +10,21 @@ struct VaultLockView: View {
     @State private var didAutoTriggerBiometrics = false
     @FocusState private var passwordFocused: Bool
 
+    private var canUsePasscodeFallback: Bool {
+        !vm.lockState.hasPassword && vm.biometricUnlockEnabled && vm.devicePasscodeAvailable
+    }
+
     private var canUseBiometrics: Bool {
-        vm.biometricAvailable && vm.biometricUnlockEnabled
+        vm.biometricUnlockEnabled && (vm.biometricAvailable || canUsePasscodeFallback)
+    }
+
+    private var biometricButtonTitle: String {
+        vm.biometricAvailable ? vm.biometricTitle : "锁屏密码解锁"
     }
 
     private var biometricIconName: String {
-        vm.biometricTitle.contains("面容") ? "faceid" : "touchid"
+        if !vm.biometricAvailable { return "key.fill" }
+        return vm.biometricTitle.contains("面容") ? "faceid" : "touchid"
     }
 
     var body: some View {
@@ -73,7 +82,7 @@ struct VaultLockView: View {
 
                         if canUseBiometrics {
                             AgSecondaryButton(
-                                title: vm.biometricTitle,
+                                title: biometricButtonTitle,
                                 icon: biometricIconName,
                                 tint: AgPalette.cyan,
                                 isLoading: isBusy && !vm.lockState.hasPassword

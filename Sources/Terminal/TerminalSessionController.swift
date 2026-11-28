@@ -70,11 +70,17 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         )
     }
 
-    func rebindSession(newSessionId: String, onSendData: @escaping (Data) -> Void, onCwdDetected: @escaping (String) -> Void) {
+    func rebindSession(
+        newSessionId: String,
+        onSendData: @escaping (Data) -> Void,
+        onCwdDetected: @escaping (String) -> Void,
+        onInputLineChanged: @escaping (String) -> Void = { _ in }
+    ) {
         ioLock.lock()
         self.sessionId = newSessionId
         self.sendDataHandler = onSendData
         self.onCwdDetected = onCwdDetected
+        self.onInputLineChanged = onInputLineChanged
         ioLock.unlock()
     }
 
@@ -83,7 +89,11 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         ioLock.lock()
         let completeBytes = Self.extractCompleteUTF8Prefix(chunk: data, pendingTail: &pendingUTF8Tail)
         if !completeBytes.isEmpty {
-            feedDecodedUnlocked(String(decoding: completeBytes, as: UTF8.self), rawBytesFallback: completeBytes)
+            if !keywordHighlightEnabled() && highlighter.peekPending().isEmpty {
+                parser.feed(completeBytes)
+            } else {
+                feedDecodedUnlocked(String(decoding: completeBytes, as: UTF8.self), rawBytesFallback: completeBytes)
+            }
         }
         ioLock.unlock()
         scheduleSnapshotPublish(immediate: false)
@@ -319,14 +329,23 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     }
 
     private func recordLocalInput(_ rawData: String) {
-        DispatchQueue.main.async { [weak self] in
+        let suppress = buffer.isAltScreen || TerminalModes.isSecretPrompt(buffer.currentPromptContext())
+        let applyBlock = { [weak self] in
             guard let self else { return }
+            if suppress {
+                if !self.currentInputLine.isEmpty {
+                    self.currentInputLine = ""
+                }
+                self.onInputLineChanged("")
+                return
+            }
             let next = Self.applyInputToLine(current: self.currentInputLine, rawData: rawData)
             if next != self.currentInputLine {
                 self.currentInputLine = next
                 self.onInputLineChanged(next)
             }
         }
+        if Thread.isMainThread { applyBlock() } else { DispatchQueue.main.async(execute: applyBlock) }
     }
 
     private func scheduleSnapshotPublish(immediate: Bool) {
@@ -363,6 +382,10 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
             self.bracketedPaste = snap.bracketedPaste
             self.alternateScreen = snap.altScreen
             self.nanoDetected = snap.altScreen ? self.buffer.isNanoScreenHint() : false
+            if (snap.altScreen || TerminalModes.isSecretPrompt(self.buffer.currentPromptContext())), !self.currentInputLine.isEmpty {
+                self.currentInputLine = ""
+                self.onInputLineChanged("")
+            }
             self.frameVersion &+= 1
             if !self.searchQuery.isEmpty {
                 self.searchMatches = TerminalSelectionHelper.findMatches(in: snap, query: self.searchQuery)
