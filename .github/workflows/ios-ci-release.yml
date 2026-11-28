@@ -67,12 +67,32 @@ jobs:
       - name: Go Vet & Race Unit Tests
         shell: bash
         run: |
-          go vet ./...
-          go test -race -count=1 ./...
+          emit_diag() {
+            python3 - "$1" "$2" <<'PY'
+          import pathlib, sys
+          label, p = sys.argv[1], pathlib.Path(sys.argv[2])
+          if p.is_file():
+              lines = [l.strip() for l in p.read_text(errors="replace").splitlines() if l.strip()]
+              errs = [l for l in lines if any(k in l for k in ("error:", "FAIL", "fatal", "panic:", "DATA RACE", ".go:"))]
+              chosen = (errs[-40:] + lines[-20:]) if errs else lines[-45:]
+              for i in range(0, len(chosen), 7):
+                  print(f"::error title={label}_{i}::{' || '.join(chosen[i:i+7])[:3500]}")
+          PY
+          }
+          set -o pipefail
+          if ! (go vet ./... && go test -race -count=1 ./...) 2>&1 | tee "$RUNNER_TEMP/gotest.log"; then
+            emit_diag "GO_TEST" "$RUNNER_TEMP/gotest.log"
+            exit 1
+          fi
 
       - name: Build GravityCore.xcframework
         shell: bash
-        run: bash scripts/build_xcframework.sh
+        run: |
+          set -o pipefail
+          if ! bash scripts/build_xcframework.sh 2>&1 | tee "$RUNNER_TEMP/xcfw.log"; then
+            python3 -c 'import os,pathlib; lines=[l.strip() for l in pathlib.Path(os.environ["RUNNER_TEMP"]+"/xcfw.log").read_text(errors="replace").splitlines() if l.strip()][-40:]; [print(f"::error title=XCFW_{i}::" + " || ".join(lines[i:i+7])[:3500]) for i in range(0,len(lines),7)]'
+            exit 1
+          fi
 
       - name: Generate iOS AppIcon & Assets
         shell: bash
@@ -108,7 +128,7 @@ jobs:
           ')
           echo "Running XCTest on Simulator UDID=${SIM_ID}"
           set -o pipefail
-          xcodebuild test \
+          if ! xcodebuild test \
             -project GravitySSH.xcodeproj \
             -scheme GravitySSH \
             -destination "platform=iOS Simulator,id=${SIM_ID}" \
@@ -117,7 +137,17 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUM" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" 2>&1 | tee "$RUNNER_TEMP/xctest.log"
+            CODE_SIGN_IDENTITY="" 2>&1 | tee "$RUNNER_TEMP/xctest.log"; then
+            python3 - "$RUNNER_TEMP/xctest.log" <<'PY'
+          import pathlib, sys
+          lines = [l.strip() for l in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines() if l.strip()]
+          errs = [l for l in lines if any(k in l for k in ("error:", "XCTAssert", "failed", "Fatal error"))]
+          chosen = (errs[-40:] + lines[-15:]) if errs else lines[-45:]
+          for i in range(0, len(chosen), 7):
+              print(f"::error title=XCTEST_{i}::{' || '.join(chosen[i:i+7])[:3500]}")
+          PY
+            exit 1
+          fi
 
       - name: Build Unsigned / Ad-Hoc Sideload IPA
         shell: bash
@@ -126,7 +156,7 @@ jobs:
           BUILD_NUM: ${{ steps.ver.outputs.build_num }}
         run: |
           set -o pipefail
-          xcodebuild build \
+          if ! xcodebuild build \
             -project GravitySSH.xcodeproj \
             -scheme GravitySSH \
             -configuration Release \
@@ -138,7 +168,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$RUNNER_TEMP/xcodebuild-unsigned.log"
+            AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$RUNNER_TEMP/xcodebuild-unsigned.log"; then
+            python3 - "$RUNNER_TEMP/xcodebuild-unsigned.log" <<'PY'
+          import pathlib, sys
+          lines = [l.strip() for l in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines() if l.strip()]
+          errs = [l for l in lines if any(k in l for k in ("error:", "ld:", "Undefined symbols", "failed"))]
+          chosen = (errs[-40:] + lines[-15:]) if errs else lines[-45:]
+          for i in range(0, len(chosen), 7):
+              print(f"::error title=IPA_BUILD_{i}::{' || '.join(chosen[i:i+7])[:3500]}")
+          PY
+            exit 1
+          fi
 
           APP_DIR="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/GravitySSH.app"
           if [ ! -d "$APP_DIR" ]; then
@@ -258,7 +298,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/GravitySSH.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/GravitySSH.xcarchive" \
             PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
             MARKETING_VERSION="$VER" \
             CURRENT_PROJECT_VERSION="$BUILD_NUM" \
