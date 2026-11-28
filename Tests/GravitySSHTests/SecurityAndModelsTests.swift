@@ -1,0 +1,224 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import GravitySSH
+
+final class SecurityAndModelsTests: XCTestCase {
+
+    func testGravityCoreInitAndVaultCRUD() async throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("gssh-xctest-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = rootDir.appendingPathComponent("data", isDirectory: true)
+        let tempDir = rootDir.appendingPathComponent("tmp", isDirectory: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootDir)
+        }
+
+        let deviceKeyHex = String(repeating: "a5", count: 32)
+        let initState = try await GravityCoreBridge.shared.initialize(
+            dataDir: dataDir.path,
+            tempDir: tempDir.path,
+            deviceName: "XCTest-iPhone",
+            appVersion: "1.0.0",
+            deviceKeyHex: deviceKeyHex
+        )
+        XCTAssertFalse(initState.locked)
+        XCTAssertFalse(initState.hasPassword)
+
+        // 1. Server CRUD
+        let saveReq = ServerSaveRequest(
+            name: "Prod-HK",
+            group: "香港",
+            color: "#38BDF8",
+            host: "10.20.30.40",
+            port: 2222,
+            username: "ubuntu",
+            authType: .password,
+            password: "S3cretServerPassword!"
+        )
+        let savedServer: ServerView = try await GravityCoreBridge.shared.call("saveServer", saveReq)
+        XCTAssertFalse(savedServer.id.isEmpty)
+        XCTAssertEqual(savedServer.name, "Prod-HK")
+        XCTAssertEqual(savedServer.port, 2222)
+        XCTAssertTrue(savedServer.hasPassword)
+
+        let listedServers: [ServerView] = try await GravityCoreBridge.shared.callEmpty("listServers")
+        XCTAssertTrue(listedServers.contains(where: { $0.id == savedServer.id && $0.host == "10.20.30.40" }))
+
+        // 2. Settings persistence
+        var customSettings = AppSettings()
+        customSettings.terminalFontSize = 18
+        customSettings.pasteGuardEnabled = false
+        let updatedSettings: AppSettings = try await GravityCoreBridge.shared.call("saveSettings", customSettings)
+        XCTAssertEqual(updatedSettings.terminalFontSize, 18)
+        XCTAssertFalse(updatedSettings.pasteGuardEnabled)
+
+        let fetchedSettings: AppSettings = try await GravityCoreBridge.shared.callEmpty("getSettings")
+        XCTAssertEqual(fetchedSettings.terminalFontSize, 18)
+        XCTAssertFalse(fetchedSettings.pasteGuardEnabled)
+
+        // 3. Ed25519 Key generation & Sync Overview when linked against Go GravityCore
+        XCTAssertTrue(GravityCoreBridge.isNativeCoreLinked, "GravityCore static XCFramework must be linked")
+        if GravityCoreBridge.isNativeCoreLinked {
+            struct GenKeyReq: Codable, Sendable {
+                let name: String
+                let algorithm: String
+                let passphrase: String
+                let comment: String
+            }
+            let generatedKey: SSHKeyMeta = try await GravityCoreBridge.shared.call(
+                "generateSSHKey",
+                GenKeyReq(name: "CI-Ed25519", algorithm: "ed25519", passphrase: "", comment: "xctest")
+            )
+            XCTAssertFalse(generatedKey.id.isEmpty)
+            XCTAssertTrue(generatedKey.publicKey.hasPrefix("ssh-ed25519 "))
+            XCTAssertTrue(generatedKey.fingerprint.hasPrefix("SHA256:"))
+
+            let syncOv: SyncOverview = try await GravityCoreBridge.shared.callEmpty("getSyncOverview")
+            XCTAssertEqual(syncOv.relay.mode, "default")
+            XCTAssertFalse(syncOv.localDeviceId.isEmpty)
+
+            let _: Bool = try await GravityCoreBridge.shared.call("deleteSSHKey", ["id": generatedKey.id])
+        }
+
+        // 4. Master Password set -> lock -> reject wrong password -> unlock -> remove password
+        let setPwOK: Bool = try await GravityCoreBridge.shared.call(
+            "setVaultPassword",
+            ["currentPassword": "", "newPassword": "Master#Password2026"]
+        )
+        XCTAssertTrue(setPwOK)
+
+        let afterSetState: VaultLockState = try await GravityCoreBridge.shared.callEmpty("getVaultLockState")
+        XCTAssertTrue(afterSetState.hasPassword)
+        XCTAssertFalse(afterSetState.locked)
+
+        let lockOK: Bool = try await GravityCoreBridge.shared.callEmpty("lockVault")
+        XCTAssertTrue(lockOK)
+
+        let lockedState: VaultLockState = try await GravityCoreBridge.shared.callEmpty("getVaultLockState")
+        XCTAssertTrue(lockedState.locked)
+
+        do {
+            let _: Bool = try await GravityCoreBridge.shared.call("unlockVault", ["password": "WrongPassword"])
+            XCTFail("Expected wrong master password to fail")
+        } catch {
+            // Expected failure on invalid password
+        }
+
+        let unlockOK: Bool = try await GravityCoreBridge.shared.call("unlockVault", ["password": "Master#Password2026"])
+        XCTAssertTrue(unlockOK)
+
+        let serversAfterUnlock: [ServerView] = try await GravityCoreBridge.shared.callEmpty("listServers")
+        XCTAssertTrue(serversAfterUnlock.contains(where: { $0.id == savedServer.id }))
+
+        let clearPwOK: Bool = try await GravityCoreBridge.shared.call(
+            "setVaultPassword",
+            ["currentPassword": "Master#Password2026", "newPassword": ""]
+        )
+        XCTAssertTrue(clearPwOK)
+
+        let delOK: Bool = try await GravityCoreBridge.shared.call("deleteServer", ["id": savedServer.id])
+        XCTAssertTrue(delOK)
+    }
+
+    func testRelayDisplayFormatterRedactsSecretsAndDefault() {
+        let defaultRelay = SyncRelayStatus(
+            mode: "default",
+            endpoint: "https://198.51.100.10:54843#k=SECRET_KEY_MATERIAL",
+            redactedUri: "synctool://relay?h=198.51.100.10:54843"
+        )
+        XCTAssertEqual(RelayDisplayFormatter.summary(for: defaultRelay), "默认官方中继")
+
+        let customURLRelay = SyncRelayStatus(
+            mode: "custom",
+            endpoint: "https://relay.example.com:54843#k=SUPER_SECRET_TOKEN",
+            redactedUri: ""
+        )
+        let summary1 = RelayDisplayFormatter.summary(for: customURLRelay)
+        XCTAssertEqual(summary1, "relay.example.com:54843")
+        XCTAssertFalse(summary1.contains("SUPER_SECRET"))
+        XCTAssertFalse(summary1.contains("#"))
+
+        let customSynctoolURI = SyncRelayStatus(
+            mode: "custom",
+            endpoint: "",
+            redactedUri: "synctool://relay?h=203.0.113.42:54843&pin=abc#k=NEVER_LEAK"
+        )
+        let summary2 = RelayDisplayFormatter.summary(for: customSynctoolURI)
+        XCTAssertEqual(summary2, "203.0.113.42:54843")
+        XCTAssertFalse(summary2.contains("NEVER_LEAK"))
+
+        let emptyCustom = SyncRelayStatus(mode: "custom", endpoint: "", redactedUri: "")
+        XCTAssertEqual(RelayDisplayFormatter.summary(for: emptyCustom), "自定义中继")
+    }
+
+    func testSyncQRValidationAndAdaptiveCorrectionLevel() {
+        let shortPayload = String(repeating: "A", count: 110)
+        let longPayload = String(repeating: "A", count: 111)
+        XCTAssertEqual(SyncQRCodeView.correctionLevel(for: shortPayload), "M")
+        XCTAssertEqual(SyncQRCodeView.correctionLevel(for: longPayload), "L")
+        XCTAssertNotNil(SyncQRCodeView.renderQRImage(payload: "synctool://pair?r=ABCD2345#s=xyz"))
+
+        switch SyncQRKind.relay.validate("  synctool://relay?h=1.2.3.4:54843#k=secret  ") {
+        case .success(let uri):
+            XCTAssertEqual(uri, "synctool://relay?h=1.2.3.4:54843#k=secret")
+        case .failure(let err):
+            XCTFail("Unexpected relay QR rejection: \(err)")
+        }
+
+        if case .success = SyncQRKind.relay.validate("synctool://pair?r=ABCD2345") {
+            XCTFail("Relay scanner must reject pair QR")
+        }
+
+        if case .success = SyncQRKind.pair.validate("synctool://relay?h=1.2.3.4:54843") {
+            XCTFail("Pair scanner must reject relay QR")
+        }
+
+        switch SyncQRKind.pair.validate("abcd-2345") {
+        case .success(let code):
+            XCTAssertEqual(SyncFormatters.roomCode(code), "ABCD-2345")
+        case .failure(let err):
+            XCTFail("Expected 8-char room code to pass validation: \(err)")
+        }
+
+        XCTAssertEqual(
+            SyncFormatters.redactFragment("中继连接失败: synctool://relay?h=1.2.3.4#k=topsecret"),
+            "中继连接失败: synctool://relay?h=1.2.3.4"
+        )
+    }
+
+    func testKnownHostsFileParserAndFlexibleJSONDecoding() throws {
+        let tmpFile = FileManager.default.temporaryDirectory.appendingPathComponent("kh-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+
+        let fakeKeyB64 = Data("ssh-ed25519-test-public-key-blob".utf8).base64EncodedString()
+        let sampleKnownHosts = """
+        # comment line
+        192.168.1.10 ssh-ed25519 \(fakeKeyB64)
+        [10.0.0.8]:2222 ecdsa-sha2-nistp256 \(fakeKeyB64)
+        @revoked 10.0.0.99 ssh-ed25519 \(fakeKeyB64)
+        |1|hashedsalt|hashedhost ssh-ed25519 \(fakeKeyB64)
+        """
+        try sampleKnownHosts.write(to: tmpFile, atomically: true, encoding: .utf8)
+
+        let entries = SSHCacheEntry.parseKnownHostsFile(at: tmpFile.path)
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries[0].host, "192.168.1.10")
+        XCTAssertEqual(entries[0].port, 22)
+        XCTAssertEqual(entries[0].hostPort, "192.168.1.10")
+        XCTAssertTrue(entries[0].fingerprint.hasPrefix("SHA256:"))
+
+        XCTAssertEqual(entries[1].host, "10.0.0.8")
+        XCTAssertEqual(entries[1].port, 2222)
+        XCTAssertEqual(entries[1].hostPort, "10.0.0.8:2222")
+
+        let jsonContractShape = """
+        {"path":"\(tmpFile.path.replacingOccurrences(of: "\\", with: "\\\\"))","count":4,"entries":[]}
+        """
+        let decoded = try JSONDecoder().decode(SSHCacheInfo.self, from: Data(jsonContractShape.utf8))
+        XCTAssertEqual(decoded.count, 4)
+        XCTAssertEqual(decoded.entries.count, 2)
+    }
+}
