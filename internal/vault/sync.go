@@ -83,8 +83,9 @@ func (s *Store) ImportSyncBundle(bundle models.SyncBundle, mode string) (models.
 	summary.Mode = mode
 
 	if mode == "overwrite" {
-		s.data.SSHKeys = sanitizeKeys(bundle.SSHKeys)
-		s.data.Servers = sanitizeServers(bundle.Servers, s.data.Settings.DefaultKeepAliveSeconds)
+		cleanKeys, keyMap, validKeys := sanitizeKeysWithMap(bundle.SSHKeys)
+		s.data.SSHKeys = cleanKeys
+		s.data.Servers = sanitizeServersWithRemap(bundle.Servers, s.data.Settings.DefaultKeepAliveSeconds, keyMap, validKeys)
 		s.data.Shortcuts = sanitizeShortcuts(bundle.Shortcuts)
 		s.data.Templates = sanitizeTemplates(bundle.Templates)
 		s.data.Sync = prevSync
