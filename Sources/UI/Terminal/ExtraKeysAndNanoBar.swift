@@ -2,22 +2,24 @@ import SwiftUI
 
 struct ExtraKeysBarView: View {
     let onSendArrow: (CursorDir) -> Void
-    let onSendSequence: (String) -> Void
+    let onSendKey: (TerminalSpecialKey) -> Void
+    let onSendText: (String) -> Void
 
     private struct CompactKeyItem: Identifiable {
         let id: String
         let label: String
-        let seq: String
+        let text: String
         let arrow: CursorDir?
+        let specialKey: TerminalSpecialKey?
     }
 
     private let compactKeys: [CompactKeyItem] = [
-        CompactKeyItem(id: "slash", label: "/", seq: "/", arrow: nil),
-        CompactKeyItem(id: "left", label: "←", seq: "", arrow: .left),
-        CompactKeyItem(id: "up", label: "↑", seq: "", arrow: .up),
-        CompactKeyItem(id: "down", label: "↓", seq: "", arrow: .down),
-        CompactKeyItem(id: "right", label: "→", seq: "", arrow: .right),
-        CompactKeyItem(id: "esc", label: "ESC", seq: "\u{1B}", arrow: nil)
+        CompactKeyItem(id: "slash", label: "/", text: "/", arrow: nil, specialKey: nil),
+        CompactKeyItem(id: "left", label: "←", text: "", arrow: .left, specialKey: nil),
+        CompactKeyItem(id: "up", label: "↑", text: "", arrow: .up, specialKey: nil),
+        CompactKeyItem(id: "down", label: "↓", text: "", arrow: .down, specialKey: nil),
+        CompactKeyItem(id: "right", label: "→", text: "", arrow: .right, specialKey: nil),
+        CompactKeyItem(id: "esc", label: "ESC", text: "", arrow: nil, specialKey: .esc)
     ]
 
     var body: some View {
@@ -27,8 +29,10 @@ struct ExtraKeysBarView: View {
                     AgHaptics.selectionTick()
                     if let dir = key.arrow {
                         onSendArrow(dir)
+                    } else if let special = key.specialKey {
+                        onSendKey(special)
                     } else {
-                        onSendSequence(key.seq)
+                        onSendText(key.text)
                     }
                 } label: {
                     Text(key.label)
@@ -60,35 +64,39 @@ struct ExpandedFunctionKeysPanel: View {
     let altActive: Bool
     let onToggleCtrl: () -> Void
     let onToggleAlt: () -> Void
-    let onSendSequence: (String) -> Void
+    let onSendKey: (TerminalSpecialKey) -> Void
+    let onSendRawSequence: (String) -> Void
+    let onSendText: (String) -> Void
 
     private struct FnKeySpec: Identifiable {
         let id: String
         let label: String
-        var seq: String = ""
+        var text: String = ""
+        var rawSeq: String = ""
+        var specialKey: TerminalSpecialKey? = nil
         var isCtrl: Bool = false
         var isAlt: Bool = false
         var isDanger: Bool = false
     }
 
     private let row1: [FnKeySpec] = [
-        FnKeySpec(id: "tab", label: "TAB", seq: "\t"),
+        FnKeySpec(id: "tab", label: "TAB", specialKey: .tab),
         FnKeySpec(id: "ctrl", label: "CTRL", isCtrl: true),
         FnKeySpec(id: "alt", label: "ALT", isAlt: true),
-        FnKeySpec(id: "c", label: "^C", seq: "\u{03}", isDanger: true),
-        FnKeySpec(id: "d", label: "^D", seq: "\u{04}"),
-        FnKeySpec(id: "z", label: "^Z", seq: "\u{1A}"),
-        FnKeySpec(id: "l", label: "^L", seq: "\u{0C}")
+        FnKeySpec(id: "c", label: "^C", rawSeq: "\u{03}", isDanger: true),
+        FnKeySpec(id: "d", label: "^D", rawSeq: "\u{04}"),
+        FnKeySpec(id: "z", label: "^Z", rawSeq: "\u{1A}"),
+        FnKeySpec(id: "l", label: "^L", rawSeq: "\u{0C}")
     ]
 
     private let row2: [FnKeySpec] = [
-        FnKeySpec(id: "pipe", label: "|", seq: "|"),
-        FnKeySpec(id: "dash", label: "-", seq: "-"),
-        FnKeySpec(id: "tilde", label: "~", seq: "~"),
-        FnKeySpec(id: "home", label: "HOME", seq: "\u{1B}[H"),
-        FnKeySpec(id: "end", label: "END", seq: "\u{1B}[F"),
-        FnKeySpec(id: "pgup", label: "PGUP", seq: "\u{1B}[5~"),
-        FnKeySpec(id: "pgdn", label: "PGDN", seq: "\u{1B}[6~")
+        FnKeySpec(id: "pipe", label: "|", text: "|"),
+        FnKeySpec(id: "dash", label: "-", text: "-"),
+        FnKeySpec(id: "tilde", label: "~", text: "~"),
+        FnKeySpec(id: "home", label: "HOME", specialKey: .home),
+        FnKeySpec(id: "end", label: "END", specialKey: .end),
+        FnKeySpec(id: "pgup", label: "PGUP", specialKey: .pageUp),
+        FnKeySpec(id: "pgdn", label: "PGDN", specialKey: .pageDown)
     ]
 
     var body: some View {
@@ -121,8 +129,12 @@ struct ExpandedFunctionKeysPanel: View {
                         onToggleCtrl()
                     } else if key.isAlt {
                         onToggleAlt()
+                    } else if let special = key.specialKey {
+                        onSendKey(special)
+                    } else if !key.rawSeq.isEmpty {
+                        onSendRawSequence(key.rawSeq)
                     } else {
-                        onSendSequence(key.seq)
+                        onSendText(key.text)
                     }
                 } label: {
                     Text(key.label)
