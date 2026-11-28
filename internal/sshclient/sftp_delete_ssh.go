@@ -80,6 +80,34 @@ func (m *Manager) sshMatchesSFTPRoot(sessionID string, sc *sftp.Client) bool {
 	return setResult(same)
 }
 
+func (m *Manager) ensureSSHMatchesSFTPRoot(sessionID string) error {
+	sess := m.getSession(sessionID)
+	if sess == nil {
+		return fmt.Errorf("会话不存在或已关闭: %s", sessionID)
+	}
+	sess.mu.Lock()
+	checked := sess.sshSameFSChecked
+	same := sess.sshSameFS
+	sess.mu.Unlock()
+	if checked {
+		if !same {
+			return errors.New("当前 SFTP 会话受限于 Chroot 目录隔离，不支持远程归档命令")
+		}
+		return nil
+	}
+	sc, err := m.getSFTP(sessionID)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "subsystem request failed") {
+			return nil
+		}
+		return err
+	}
+	if !m.sshMatchesSFTPRoot(sessionID, sc) {
+		return errors.New("当前 SFTP 会话受限于 Chroot 目录隔离，不支持远程归档命令")
+	}
+	return nil
+}
+
 func (m *Manager) deleteViaSSH(sessionID, clean string) error {
 	if !strings.HasPrefix(clean, "/") || clean == "/" || clean == "." || clean == ".." {
 		return fmt.Errorf("skip unsafe fallback path")
