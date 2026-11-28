@@ -1,0 +1,418 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yellowdking/GravitySSH-iOS/internal/autocomplete"
+	"github.com/yellowdking/GravitySSH-iOS/internal/models"
+)
+
+func (e *coreEngine) dispatchCommandsRPC(method, payloadJSON string) (any, bool, error) {
+	switch method {
+	case "suggestCommands":
+		var req struct {
+			Input     string `json:"input"`
+			ServerID  string `json:"serverId"`
+			SessionID string `json:"sessionId"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		items, err := e.suggestCommands(req.Input, req.ServerID, req.SessionID)
+		return items, true, err
+
+	case "listCommandHistory":
+		var req struct {
+			ServerID string `json:"serverId"`
+			Limit    int    `json:"limit"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.readyDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		list := store.ListHistory(req.ServerID, req.Limit)
+		if list == nil {
+			list = []models.CommandRecord{}
+		}
+		return list, true, nil
+
+	case "deleteHistoryEntry":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		return true, true, store.DeleteHistoryEntry(req.ID)
+
+	case "clearHistory":
+		var req struct {
+			ServerID string `json:"serverId"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		return true, true, store.ClearHistory(req.ServerID)
+
+	case "listShortcuts":
+		store, _, err := e.readyDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		list := store.ListShortcuts()
+		if list == nil {
+			list = []models.CommandShortcut{}
+		}
+		return list, true, nil
+
+	case "saveShortcut":
+		var req struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Command     string `json:"command"`
+			Description string `json:"description"`
+			Category    string `json:"category"`
+			AutoExecute bool   `json:"autoExecute"`
+			Pinned      bool   `json:"pinned"`
+			UseCount    int    `json:"useCount"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		saved, err := store.SaveShortcut(models.CommandShortcut{
+			ID:          req.ID,
+			Name:        req.Name,
+			Command:     req.Command,
+			Description: req.Description,
+			Category:    req.Category,
+			AutoExecute: req.AutoExecute,
+			Pinned:      req.Pinned,
+			UseCount:    req.UseCount,
+		})
+		return saved, true, err
+
+	case "deleteShortcut":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		return true, true, store.DeleteShortcut(req.ID)
+
+	case "runShortcut":
+		var req struct {
+			SessionID  string `json:"sessionId"`
+			ShortcutID string `json:"shortcutId"`
+			Execute    bool   `json:"execute"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		return true, true, e.runShortcut(req.SessionID, req.ShortcutID, req.Execute)
+
+	case "listOpsTemplates":
+		store, _, err := e.readyDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		list := store.ListTemplates()
+		if list == nil {
+			list = []models.BuiltinTemplate{}
+		}
+		return list, true, nil
+
+	case "saveOpsTemplate":
+		var tpl models.BuiltinTemplate
+		if err := decodePayload(payloadJSON, &tpl); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		saved, err := store.SaveTemplate(tpl)
+		return saved, true, err
+
+	case "deleteOpsTemplate":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		return true, true, store.DeleteTemplate(req.ID)
+
+	case "loadPresetTemplates":
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		res, err := store.LoadPresetTemplates()
+		return res, true, err
+
+	default:
+		return nil, false, nil
+	}
+}
+
+func (e *coreEngine) suggestCommands(input, serverID, sessionID string) ([]models.CompletionItem, error) {
+	store, sshMgr, err := e.readyDeps()
+	if err != nil {
+		return nil, err
+	}
+	settings := store.GetSettings()
+	if !settings.AutocompleteEnabled {
+		return []models.CompletionItem{}, nil
+	}
+
+	var cwd, homeDir string
+	var cwdEntries, targetEntries []models.SFTPFileEntry
+	if sessionID != "" {
+		cwd = sshMgr.GetSessionCWD(sessionID)
+		homeDir = sshMgr.GetSessionHomeDir(sessionID)
+		cwdEntries = sshMgr.PeekCachedDirEntries(sessionID, cwd)
+	}
+	parsed := autocomplete.ParseLine(input, cwd, homeDir)
+	if sessionID != "" && parsed.PathActive {
+		if parsed.TargetDir == cwd {
+			targetEntries = cwdEntries
+		} else {
+			targetEntries = sshMgr.PeekCachedDirEntries(sessionID, parsed.TargetDir)
+		}
+	}
+
+	var history []models.CommandRecord
+	if settings.AutocompleteFromHistory {
+		history = store.ListHistory(serverID, 150)
+		if serverID != "" && len(history) < 200 {
+			for _, rec := range store.ListHistory("", 200) {
+				if rec.ServerID == serverID {
+					continue
+				}
+				history = append(history, rec)
+				if len(history) >= 200 {
+					break
+				}
+			}
+		}
+	}
+
+	items := autocomplete.SuggestWithContext(autocomplete.SuggestRequest{
+		Input: input, CWD: cwd, HomeDir: homeDir, ServerID: serverID,
+		Parsed: &parsed, CWDEntries: cwdEntries, TargetEntries: targetEntries,
+		History: history, IncludeHistory: settings.AutocompleteFromHistory, Limit: 5,
+	})
+	if items == nil {
+		return []models.CompletionItem{}, nil
+	}
+	return items, nil
+}
+
+func stripBracketedPasteMarkers(s string) string {
+	replacer := strings.NewReplacer(
+		"\x1b[200~", "",
+		"\x1b[201~", "",
+		"\x9b200~", "",
+		"\x9b201~", "",
+	)
+	for {
+		next := replacer.Replace(s)
+		if next == s {
+			return s
+		}
+		s = next
+	}
+}
+
+func formatShortcutFillInput(raw string) string {
+	norm := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+	norm = strings.TrimRight(norm, "\n")
+	if norm == "" {
+		return ""
+	}
+	if !strings.Contains(norm, "\n") {
+		return norm
+	}
+	safe := stripBracketedPasteMarkers(norm)
+	if safe == "" {
+		return ""
+	}
+	return "\x1b[200~" + safe + "\x1b[201~"
+}
+
+func splitShortcutExecLines(command string) []string {
+	norm := strings.ReplaceAll(strings.ReplaceAll(command, "\r\n", "\n"), "\r", "\n")
+	var out []string
+	for _, line := range strings.Split(norm, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+type sessionShortcutRunner struct {
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (r *sessionShortcutRunner) cancelAndWaitLocked() {
+	if r.cancel != nil {
+		r.cancel()
+		if r.done != nil {
+			<-r.done
+		}
+		r.cancel = nil
+		r.done = nil
+	}
+}
+
+func (r *sessionShortcutRunner) cancelAndWait() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cancelAndWaitLocked()
+}
+
+func (r *sessionShortcutRunner) run(
+	ctxDone <-chan struct{},
+	stopCh <-chan struct{},
+	command string,
+	execute bool,
+	writeInput func(string) error,
+) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !execute {
+		fill := formatShortcutFillInput(command)
+		if fill == "" {
+			return nil
+		}
+		return writeInput(fill)
+	}
+
+	r.cancelAndWaitLocked()
+	lines := splitShortcutExecLines(command)
+	if len(lines) == 0 {
+		return nil
+	}
+	if err := writeInput(lines[0] + "\r"); err != nil || len(lines) == 1 {
+		return err
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	r.cancel = cancel
+	r.done = done
+
+	rest := lines[1:]
+	go func() {
+		defer close(done)
+		defer cancel()
+		timer := time.NewTimer(35 * time.Millisecond)
+		defer timer.Stop()
+		for i, line := range rest {
+			if i > 0 {
+				timer.Reset(35 * time.Millisecond)
+			}
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ctxDone:
+				return
+			case <-stopCh:
+				return
+			case <-timer.C:
+			}
+			if err := writeInput(line + "\r"); err != nil {
+				return
+			}
+		}
+	}()
+	return nil
+}
+
+func (e *coreEngine) getShortcutRunner(sessionID string) *sessionShortcutRunner {
+	e.shortcutMu.Lock()
+	defer e.shortcutMu.Unlock()
+	r, ok := e.shortcutRunners[sessionID]
+	if !ok {
+		r = &sessionShortcutRunner{}
+		e.shortcutRunners[sessionID] = r
+	}
+	return r
+}
+
+func (e *coreEngine) cancelShortcutRun(sessionID string) {
+	e.shortcutMu.Lock()
+	r := e.shortcutRunners[sessionID]
+	delete(e.shortcutRunners, sessionID)
+	e.shortcutMu.Unlock()
+	if r != nil {
+		r.cancelAndWait()
+	}
+}
+
+func (e *coreEngine) cancelAllShortcutRuns() {
+	e.shortcutMu.Lock()
+	runners := make([]*sessionShortcutRunner, 0, len(e.shortcutRunners))
+	for _, r := range e.shortcutRunners {
+		runners = append(runners, r)
+	}
+	clear(e.shortcutRunners)
+	e.shortcutMu.Unlock()
+	for _, r := range runners {
+		r.cancelAndWait()
+	}
+}
+
+func (e *coreEngine) runShortcut(sessionID, shortcutID string, execute bool) error {
+	store, sshMgr, err := e.unlockedDeps()
+	if err != nil {
+		return err
+	}
+	target, ok := store.GetShortcut(shortcutID)
+	if !ok {
+		return errors.New("快捷命令不存在")
+	}
+	store.IncrementShortcutUse(shortcutID)
+
+	runner := e.getShortcutRunner(sessionID)
+	return runner.run(
+		e.bgContext().Done(),
+		sshMgr.SessionStopCh(sessionID),
+		target.Command,
+		execute,
+		func(data string) error { return sshMgr.WriteInput(sessionID, data) },
+	)
+}
