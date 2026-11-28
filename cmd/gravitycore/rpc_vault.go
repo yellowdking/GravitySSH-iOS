@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -99,15 +100,14 @@ func (e *coreEngine) dispatchVaultRPC(method, payloadJSON string) (any, bool, er
 }
 
 func (e *coreEngine) lockVaultInternal() error {
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+
 	store, sshMgr, err := e.readyDeps()
 	if err != nil {
 		return err
 	}
-	e.cancelAllShortcutRuns()
-	e.cancelAllSyncOnLock()
-	if sshMgr != nil {
-		sshMgr.CloseAll()
-	}
+	// Lock store first so concurrent RPCs and buildSyncPreview immediately observe IsLocked() == true.
 	if store.LockState().HasPassword {
 		if err := store.Lock(); err != nil {
 			return err
@@ -117,11 +117,25 @@ func (e *coreEngine) lockVaultInternal() error {
 			return err
 		}
 	}
+	e.cancelAllShortcutRuns()
+	e.cancelAllSyncOnLock()
+	if sshMgr != nil {
+		sshMgr.CloseAll()
+	}
+	e.mu.RLock()
+	sc := e.syncCache
+	e.mu.RUnlock()
+	if sc != nil {
+		sc.clear("")
+	}
 	e.events.pushEnvelope(CoreEventEnvelope{Type: "vault:locked"})
 	return nil
 }
 
 func (e *coreEngine) resetVaultWithBackup() (string, error) {
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+
 	if _, _, err := e.readyDeps(); err != nil {
 		return "", err
 	}
@@ -130,15 +144,28 @@ func (e *coreEngine) resetVaultWithBackup() (string, error) {
 	e.cancelAllSyncOnLock()
 
 	e.mu.Lock()
+	oldCancel := e.bgCancel
 	oldSSH := e.sshMgr
 	oldStore := e.store
+	oldCache := e.syncCache
 	dataDir := e.dataDir
 	khPath := e.knownHostsPath
 	protector := e.protector
+	e.bgCancel = nil
+	e.bgCtx = nil
+	e.sshMgr = nil
+	e.store = nil
+	e.syncCache = newSyncPreviewCache()
 	e.mu.Unlock()
 
+	if oldCancel != nil {
+		oldCancel()
+	}
 	if oldSSH != nil {
 		oldSSH.CloseAll()
+	}
+	if oldCache != nil {
+		oldCache.close()
 	}
 	if oldStore != nil {
 		_ = oldStore.Close()
@@ -169,10 +196,13 @@ func (e *coreEngine) resetVaultWithBackup() (string, error) {
 	}
 	newSSH := sshclient.NewManager(newStore, e)
 	newSSH.SetKnownHostsPath(khPath)
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 
 	e.mu.Lock()
 	e.store = newStore
 	e.sshMgr = newSSH
+	e.bgCtx = bgCtx
+	e.bgCancel = bgCancel
 	e.mu.Unlock()
 
 	return backupPath, nil
