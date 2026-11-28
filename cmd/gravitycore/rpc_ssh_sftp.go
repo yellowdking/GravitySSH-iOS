@@ -125,9 +125,9 @@ func (e *coreEngine) dispatchSSHSFTPRPC(method, payloadJSON string) (any, bool, 
 
 	case "deploySSHKey":
 		var req struct {
-			KeyID      string   `json:"keyId"`
-			ServerIDs  []string `json:"serverIds"`
-			BindAsAuth bool     `json:"bindAsAuth"`
+			KeyID     string   `json:"keyId"`
+			ServerIDs []string `json:"serverIds"`
+			NewPort   int      `json:"newPort"`
 		}
 		if err := decodePayload(payloadJSON, &req); err != nil {
 			return nil, true, err
@@ -136,7 +136,7 @@ func (e *coreEngine) dispatchSSHSFTPRPC(method, payloadJSON string) (any, bool, 
 		if err != nil {
 			return nil, true, err
 		}
-		res, err := sshMgr.DeploySSHKeyToServers(e.bgContext(), req.KeyID, req.ServerIDs, req.BindAsAuth)
+		res, err := sshMgr.DeploySSHKeyToServers(e.bgContext(), req.KeyID, req.ServerIDs, req.NewPort)
 		if res == nil {
 			res = []models.KeyDeployResult{}
 		}
