@@ -280,3 +280,47 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 		t.Fatalf("expected buildSyncPreview to reject caching while vault is locked, got %+v", pv)
 	}
 }
+
+func TestShortcutFillRejectsMultilineAndExecUsesCRWithoutLF(t *testing.T) {
+	fillSingle, err := formatShortcutFillInput("    docker\tps -a\r\n")
+	if err != nil {
+		t.Fatalf("unexpected error for single-line fill: %v", err)
+	}
+	if fillSingle != "    docker\tps -a" {
+		t.Fatalf("expected leading spaces and tab preserved, got %q", fillSingle)
+	}
+	if strings.Contains(fillSingle, "\n") || strings.Contains(fillSingle, "\x1b[200~") {
+		t.Fatalf("unexpected raw newline or bracketed paste marker in single-line fill: %q", fillSingle)
+	}
+
+	stripped, err := formatShortcutFillInput("\x1b[20\x1b[201~1~echo safe")
+	if err != nil || stripped != "echo safe" {
+		t.Fatalf("expected nested bracketed paste markers stripped, got %q (err=%v)", stripped, err)
+	}
+
+	if _, err := formatShortcutFillInput("echo line1\necho line2"); err == nil {
+		t.Fatal("expected multi-line raw PTY fill (execute=false) to return error")
+	}
+
+	var runner sessionShortcutRunner
+	var written []string
+	doneCh := make(chan struct{})
+	stopCh := make(chan struct{})
+	if err := runner.run(doneCh, stopCh, "  echo 1\r\n\techo 2\n", true, func(s string) error {
+		written = append(written, s)
+		return nil
+	}); err != nil {
+		t.Fatalf("runner.run(execute=true) failed: %v", err)
+	}
+	runner.cancelAndWait()
+	// Wait briefly if second line goroutine is still completing; cancelAndWait waits if still active,
+	// or run a synchronous single-line check plus verify no \n ever written.
+	for _, chunk := range written {
+		if strings.Contains(chunk, "\n") {
+			t.Fatalf("shortcut execution leaked 0x0A LF byte: %q", chunk)
+		}
+		if !strings.HasSuffix(chunk, "\r") {
+			t.Fatalf("expected trailing CR on executed line, got %q", chunk)
+		}
+	}
+}
