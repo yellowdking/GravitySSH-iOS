@@ -77,7 +77,11 @@ struct TerminalWorkspaceView: View {
                             sessionId: session.sessionId,
                             initialTab: quickDrawerTab ?? 0
                         ) { cmd, autoExec in
-                            vm.sendTerminalString(sessionId: session.sessionId, text: autoExec ? "\(cmd)\r" : cmd)
+                            if autoExec {
+                                vm.executeTerminalCommand(sessionId: session.sessionId, command: cmd)
+                            } else {
+                                vm.fillTerminalInput(sessionId: session.sessionId, text: cmd)
+                            }
                         }
                     }
                     .onChange(of: session.sftpReady) { ready in
@@ -204,6 +208,7 @@ private struct ActiveTerminalSessionContainer: View {
                     controller: ctrl,
                     fontSize: liveFontSize,
                     autoSwitchEnglishIme: vm.settings.autoSwitchEnglishIme,
+                    pasteGuardEnabled: vm.settings.pasteGuardEnabled,
                     touchMode: vm.touchMode,
                     touchSensitivity: vm.touchSensitivity,
                     touchInertiaEnabled: vm.touchInertiaEnabled,
@@ -320,7 +325,7 @@ private struct ActiveTerminalSessionContainer: View {
         }
         .sheet(
             isPresented: Binding(
-                get: { ctrl.pendingPasteText != nil && ctrl.pendingPasteInspection != nil },
+                get: { quickDrawerTab == nil && !showSftpSheet && ctrl.pendingPasteText != nil && ctrl.pendingPasteInspection != nil },
                 set: { if !$0 { ctrl.cancelPendingPaste() } }
             )
         ) {
@@ -330,9 +335,7 @@ private struct ActiveTerminalSessionContainer: View {
                     inspection: insp,
                     bracketedPaste: ctrl.bracketedPaste,
                     onConfirmText: { approvedText in
-                        ctrl.cancelPendingPaste()
-                        let clean = PasteGuard.sanitizePasteText(approvedText)
-                        ctrl.sendRawString(ctrl.bracketedPaste ? "\u{1B}[200~\(clean)\u{1B}[201~" : clean)
+                        ctrl.confirmPendingPaste(approvedText: approvedText)
                     },
                     onCancel: { ctrl.cancelPendingPaste() }
                 )
