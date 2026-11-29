@@ -29,7 +29,7 @@ enum PasteGuard {
         pattern: "(?:\\u001B\\[|\\u009B)20[01]~"
     )
     private static let dangerousControlRegex = try! NSRegularExpression(
-        pattern: "[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\u009B]"
+        pattern: "[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]"
     )
     private static let pipeShellRegex = try! NSRegularExpression(
         pattern: "\\b(curl|wget)\\b[^\\n|]*\\|\\s*(sudo\\s+)?(sh|bash|zsh|ash)\\b",
@@ -90,6 +90,28 @@ enum PasteGuard {
             .replacingOccurrences(of: "\r", with: "\n")
     }
 
+    static func formatPastePayload(_ payload: String, bracketed: Bool) -> String {
+        let clean = sanitizePasteText(payload)
+        guard !clean.isEmpty else { return "" }
+        let crNormalized = clean.replacingOccurrences(of: "\n", with: "\r")
+        return bracketed ? "\u{1B}[200~\(crNormalized)\u{1B}[201~" : crNormalized
+    }
+
+    static func shouldRouteInsertTextAsPaste(_ text: String) -> Bool {
+        guard text.count > 1 else { return false }
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if v == 0x0A || v == 0x0D { return true }
+            if v <= 0x08 || v == 0x0B || v == 0x0C || (v >= 0x0E && v <= 0x1F) || (v >= 0x7F && v <= 0x9F) {
+                return true
+            }
+            if (v >= 0x200B && v <= 0x200F) || (v >= 0x202A && v <= 0x202E) || (v >= 0x2060 && v <= 0x2069) || v == 0xFEFF {
+                return true
+            }
+        }
+        return false
+    }
+
     static func inspect(_ text: String, bracketedPasteActive: Bool = false) -> PasteInspection {
         guard !text.isEmpty else {
             return PasteInspection(needsConfirm: false, hasHiddenChars: false, warnings: [])
@@ -108,7 +130,9 @@ enum PasteGuard {
         }
 
         if matches(dangerousControlRegex, in: normalized) {
-            let hasEscape = normalized.contains("\u{1B}") || normalized.contains("\u{9B}")
+            let hasEscape = normalized.contains("\u{1B}") || normalized.unicodeScalars.contains {
+                $0.value == 0x90 || $0.value == 0x9B || $0.value == 0x9D || $0.value == 0x9E || $0.value == 0x9F
+            }
             warnings.append(PasteWarning(kind: .danger, label: hasEscape ? "含终端控制序列" : "含异常控制字符", detail: ""))
         }
 
