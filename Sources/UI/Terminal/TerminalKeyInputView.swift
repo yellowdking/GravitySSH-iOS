@@ -66,6 +66,7 @@ final class TerminalTextRange: UITextRange {
 
 class TerminalKeyResponderView: UIView, UITextInput {
     var onCommitText: ((String) -> Void)?
+    var onPasteText: ((String) -> Void)?
     var onSendRawSequence: ((String) -> Void)?
     var onSendSpecialKey: ((TerminalSpecialKey) -> Void)?
     var onHardwareArrow: ((CursorDir, Bool, Bool) -> Void)?
@@ -118,16 +119,44 @@ class TerminalKeyResponderView: UIView, UITextInput {
         return ok
     }
 
-    // MARK: - UIKeyInput
+    // MARK: - UIKeyInput & UIResponder Paste
 
     var hasText: Bool { true }
 
-    func insertText(_ text: String) {
-        guard !text.isEmpty else { return }
+    static func shouldRouteInsertTextAsPaste(_ text: String) -> Bool {
+        PasteGuard.shouldRouteInsertTextAsPaste(text)
+    }
+
+    private func clearMarkedTextIfNeeded() {
         if !markedBuffer.isEmpty {
             markedBuffer = ""
             markedSelectedNSRange = NSRange(location: 0, length: 0)
             onMarkedTextChanged?()
+        }
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(UIResponderStandardEditActions.paste(_:)) {
+            return UIPasteboard.general.hasStrings || (UIPasteboard.general.string?.isEmpty == false)
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        clearMarkedTextIfNeeded()
+        if let raw = UIPasteboard.general.string, !raw.isEmpty, let onPasteText {
+            onPasteText(raw)
+        } else {
+            onPasteShortcut?()
+        }
+    }
+
+    func insertText(_ text: String) {
+        guard !text.isEmpty else { return }
+        clearMarkedTextIfNeeded()
+        if Self.shouldRouteInsertTextAsPaste(text), let onPasteText {
+            onPasteText(text)
+            return
         }
         let normalized = text
             .replacingOccurrences(of: "\r\n", with: "\r")
@@ -347,6 +376,7 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
     @ObservedObject var controller: TerminalSessionController
     let fontSize: CGFloat
     let autoSwitchEnglishIme: Bool
+    let pasteGuardEnabled: Bool
     let touchMode: TouchCursorMode
     let touchSensitivity: TouchSensitivity
     let touchInertiaEnabled: Bool
@@ -386,9 +416,15 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
 
     private func wireCallbacks(_ view: TerminalCanvasUIView) {
         let ctrl = controller
+        let guardPaste = pasteGuardEnabled
         view.onCommitText = { text in
             ctrl.selection = nil
             ctrl.sendText(text)
+        }
+        view.onPasteText = { raw in
+            ctrl.selection = nil
+            ctrl.scrollToBottom()
+            ctrl.pasteText(raw, pasteGuardEnabled: guardPaste)
         }
         view.onSendRawSequence = { seq in
             ctrl.selection = nil
