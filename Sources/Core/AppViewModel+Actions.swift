@@ -276,6 +276,26 @@ extension AppViewModel {
         else if let data = text.data(using: .utf8) { core.writeInput(sessionId: sessionId, data: data) }
     }
 
+    func fillTerminalInput(sessionId: String, text: String) {
+        guard let ctrl = terminalControllers[sessionId] else { return }
+        ctrl.selection = nil
+        ctrl.scrollToBottom()
+        ctrl.fillInput(text, pasteGuardEnabled: settings.pasteGuardEnabled)
+    }
+
+    func executeTerminalCommand(sessionId: String, command: String) {
+        var clean = command.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        while clean.last == "\n" { clean.removeLast() }
+        guard !clean.isEmpty else { return }
+        let payload = clean.replacingOccurrences(of: "\n", with: "\r") + "\r"
+        if let ctrl = terminalControllers[sessionId] {
+            ctrl.selection = nil
+            ctrl.sendRawString(payload)
+        } else if let data = payload.data(using: .utf8) {
+            core.writeInput(sessionId: sessionId, data: data)
+        }
+    }
+
     func resizeTerminal(sessionId: String, cols: Int, rows: Int) {
         let c = max(10, min(400, cols)); let r = max(5, min(200, rows))
         terminalControllers[sessionId]?.resize(cols: c, rows: r)
@@ -329,41 +349,34 @@ extension AppViewModel {
     func deleteShortcut(_ id: String) async {
         do {
             let _: Bool = try await core.call("deleteShortcut", ["id": id])
-            shortcuts.removeAll { $0.id == id }
-            showToast("已删除快捷命令")
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+            shortcuts.removeAll { $0.id == id }; showToast("已删除快捷命令")
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func runShortcut(_ sc: CommandShortcut, sessionId: String, execute: Bool) async {
+        if !execute, terminalControllers[sessionId] != nil {
+            fillTerminalInput(sessionId: sessionId, text: sc.command)
+            return
+        }
         do {
             let _: Bool = try await core.call("runShortcut", RunShortcutPayload(sessionId: sessionId, shortcutId: sc.id, execute: execute))
             shortcuts = (try? await core.callEmpty("listShortcuts")) ?? shortcuts
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func saveTemplate(_ tpl: BuiltinTemplate) async -> Bool {
         do {
             let _: BuiltinTemplate = try await core.call("saveOpsTemplate", tpl)
             templates = (try? await core.callEmpty("listOpsTemplates")) ?? templates
-            showToast("已保存模板")
-            return true
-        } catch {
-            showToast(error.localizedDescription, isError: true); return false
-        }
+            showToast("已保存模板"); return true
+        } catch { showToast(error.localizedDescription, isError: true); return false }
     }
 
     func deleteTemplate(_ id: String) async {
         do {
             let _: Bool = try await core.call("deleteOpsTemplate", ["id": id])
-            templates.removeAll { $0.id == id }
-            showToast("已删除模板")
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+            templates.removeAll { $0.id == id }; showToast("已删除模板")
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func loadPresets() async {
