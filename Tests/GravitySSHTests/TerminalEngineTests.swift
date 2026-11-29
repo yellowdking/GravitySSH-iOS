@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 @testable import GravitySSH
 
@@ -299,5 +300,164 @@ final class TerminalEngineTests: XCTestCase {
         XCTAssertEqual(SftpArchiveHelper.parseModeOctal("drwxr-xr-x", isDir: true), "0755")
         XCTAssertEqual(SftpArchiveHelper.parseModeOctal("-rwsr-xr-x", isDir: false), "4755")
         XCTAssertEqual(SftpArchiveHelper.parseModeOctal("dtrwxrwxrwx", isDir: true), "1777")
+    }
+
+    func testPastePayloadPreservesIndentTabsAndConvertsAllNewlinesToCR() {
+        let sample = "    def foo():\r\n\t\treturn 1\r\n    foo()"
+        let expectedBracketed = "\u{1B}[200~    def foo():\r\t\treturn 1\r    foo()\u{1B}[201~"
+        let expectedUnbracketed = "    def foo():\r\t\treturn 1\r    foo()"
+
+        let fmtBracketed = TerminalSessionController.formatPastePayload(sample, bracketed: true)
+        XCTAssertEqual(fmtBracketed, expectedBracketed)
+        XCTAssertFalse(fmtBracketed.utf8.contains(0x0A), "Bracketed paste must never emit 0x0A (^J Justify in nano)")
+
+        let fmtUnbracketed = TerminalSessionController.formatPastePayload(sample, bracketed: false)
+        XCTAssertEqual(fmtUnbracketed, expectedUnbracketed)
+        XCTAssertFalse(fmtUnbracketed.utf8.contains(0x0A), "Unbracketed paste must never emit 0x0A (^J Justify in nano)")
+
+        // Mixed lone \r and \n line endings also normalize to \r without touching spaces or tabs
+        XCTAssertEqual(
+            TerminalSessionController.formatPastePayload("  a\rb\n\tc", bracketed: true),
+            "\u{1B}[200~  a\rb\r\tc\u{1B}[201~"
+        )
+
+        var sentWire: [String] = []
+        let ctrl = TerminalSessionController(
+            sessionId: "sess-paste-cr",
+            initialCols: 80,
+            initialRows: 24,
+            keywordHighlightEnabled: { false },
+            onSendData: { sentWire.append(String(decoding: $0, as: UTF8.self)) }
+        )
+
+        // 1. Bracketed paste mode (?2004h): handlePaste immediately sends exact bracketed CR payload
+        ctrl.onRemoteOutput("\u{1B}[?1049h\u{1B}[?2004h")
+        XCTAssertTrue(ctrl.isBracketedPasteEnabled())
+        ctrl.handlePaste(sample, pasteGuardEnabled: true)
+        XCTAssertNil(ctrl.pendingPasteText)
+        XCTAssertEqual(sentWire, [expectedBracketed])
+
+        // 2. Unbracketed mode (?2004l): handlePaste stages PasteGuard confirmation, confirm sends exact CR payload
+        sentWire.removeAll()
+        ctrl.onRemoteOutput("\u{1B}[?2004l")
+        XCTAssertFalse(ctrl.isBracketedPasteEnabled())
+        ctrl.handlePaste(sample, pasteGuardEnabled: true)
+        XCTAssertEqual(ctrl.pendingPasteText, "    def foo():\n\t\treturn 1\n    foo()")
+        ctrl.confirmPendingPaste(approvedText: ctrl.pendingPasteText)
+        XCTAssertNil(ctrl.pendingPasteText)
+        XCTAssertEqual(sentWire, [expectedUnbracketed])
+        XCTAssertFalse(sentWire[0].utf8.contains(0x0A))
+
+        // 3. fillInput strips trailing newlines, enforces confirmation when !bracketedPaste even if pasteGuardEnabled == false
+        sentWire.removeAll()
+        ctrl.fillInput(sample + "\r\n", pasteGuardEnabled: false)
+        XCTAssertEqual(ctrl.pendingPasteText, "    def foo():\n\t\treturn 1\n    foo()")
+        ctrl.confirmPendingPaste()
+        XCTAssertEqual(sentWire, [expectedUnbracketed])
+
+        sentWire.removeAll()
+        ctrl.onRemoteOutput("\u{1B}[?2004h")
+        ctrl.fillInput(sample + "\r\n", pasteGuardEnabled: true)
+        XCTAssertNil(ctrl.pendingPasteText)
+        XCTAssertEqual(sentWire, [expectedBracketed])
+    }
+
+    @MainActor
+    func testKeyResponderPasteOverrideAndMultiLineInsertTextRouting() {
+        // Single Return key, plain CJK word, and single ZWJ emoji must stay on normal commit path
+        XCTAssertFalse(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("\n"))
+        XCTAssertFalse(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("\r"))
+        XCTAssertFalse(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("a"))
+        XCTAssertFalse(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("服务器"))
+        XCTAssertFalse(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("👨‍💻"))
+
+        // Multi-line, trailing newline, ESC/C1 control, and hidden zero-width/BiDi must route to paste
+        XCTAssertTrue(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("    def foo():\n\t\treturn 1"))
+        XCTAssertTrue(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("ls -la\r"))
+        XCTAssertTrue(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("echo \u{1B}[31m"))
+        XCTAssertTrue(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("line\u{0085}next"))
+        XCTAssertTrue(TerminalKeyResponderView.shouldRouteInsertTextAsPaste("rm\u{200B} -rf /"))
+
+        var sentWire: [String] = []
+        let ctrl = TerminalSessionController(
+            sessionId: "sess-uimenu",
+            initialCols: 80,
+            initialRows: 24,
+            keywordHighlightEnabled: { false },
+            onSendData: { sentWire.append(String(decoding: $0, as: UTF8.self)) }
+        )
+        ctrl.onRemoteOutput("\u{1B}[?1049h\u{1B}[?2004h")
+
+        let canvas = TerminalCanvasUIView(frame: CGRect(x: 0, y: 0, width: 360, height: 240))
+        canvas.controller = ctrl
+        canvas.onCommitText = { ctrl.sendText($0) }
+
+        // Multi-line insertText (QuickType / 3-finger pinch / Universal Clipboard) routes through PasteGuard + [200~...[201~
+        canvas.insertText("    def foo():\n\t\treturn 1\n    foo()")
+        XCTAssertEqual(sentWire, ["\u{1B}[200~    def foo():\r\t\treturn 1\r    foo()\u{1B}[201~"])
+
+        // Dangerous insertText with hidden char triggers PasteGuard instead of raw sendText
+        sentWire.removeAll()
+        canvas.insertText("sudo r\u{200B}m -rf /")
+        XCTAssertTrue(sentWire.isEmpty)
+        XCTAssertNotNil(ctrl.pendingPasteText)
+        ctrl.cancelPendingPaste()
+
+        // UIResponder.paste(_:) reads UIPasteboard.general and routes through pasteText
+        let prevPasteboard = UIPasteboard.general.string
+        defer { UIPasteboard.general.string = prevPasteboard }
+        UIPasteboard.general.string = "    line1\r\n\tline2"
+        XCTAssertTrue(canvas.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
+        canvas.paste(nil)
+        XCTAssertEqual(sentWire, ["\u{1B}[200~    line1\r\tline2\u{1B}[201~"])
+    }
+
+    @MainActor
+    func testAltScreenScrollModeSgrCheckDecckmArrowsC1GuardAndTrackpadPanMask() {
+        let canvas = TerminalCanvasUIView(frame: CGRect(x: 0, y: 0, width: 360, height: 240))
+        let panRecognizers = (canvas.gestureRecognizers ?? []).compactMap { $0 as? UIPanGestureRecognizer }
+        XCTAssertEqual(panRecognizers.count, 1)
+        XCTAssertEqual(panRecognizers.first?.allowedScrollTypesMask, .all)
+
+        var sentWire: [String] = []
+        let ctrl = TerminalSessionController(
+            sessionId: "sess-nano-scroll",
+            initialCols: 80,
+            initialRows: 24,
+            keywordHighlightEnabled: { false },
+            onSendData: { sentWire.append(String(decoding: $0, as: UTF8.self)) }
+        )
+
+        // Default nano: alt-screen + DECCKM (?1h) + mouse tracking OFF -> emits \eOA / \eOB
+        ctrl.onRemoteOutput("\u{1B}[?1049h\u{1B}[?1h")
+        ctrl.handleViewportScroll(linesDelta: 2, col0Based: 5, row0Based: 3)
+        ctrl.handleViewportScroll(linesDelta: -1, col0Based: 5, row0Based: 3)
+        XCTAssertEqual(sentWire, ["\u{1B}OA", "\u{1B}OA", "\u{1B}OB"])
+
+        // DECCKM off (?1l) -> emits \e[A / \e[B
+        sentWire.removeAll()
+        ctrl.onRemoteOutput("\u{1B}[?1l")
+        ctrl.handleViewportScroll(linesDelta: 1, col0Based: 5, row0Based: 3)
+        ctrl.handleViewportScroll(linesDelta: -1, col0Based: 5, row0Based: 3)
+        XCTAssertEqual(sentWire, ["\u{1B}[A", "\u{1B}[B"])
+
+        // Mouse tracking enabled (?1000h) WITHOUT SGR (?1006l) must NOT emit broken SGR mouse wheel sequences
+        sentWire.removeAll()
+        ctrl.onRemoteOutput("\u{1B}[?1000h\u{1B}[?1006l")
+        ctrl.handleViewportScroll(linesDelta: 2, col0Based: 5, row0Based: 3)
+        XCTAssertTrue(sentWire.isEmpty)
+
+        // Mouse tracking enabled (?1000h) WITH SGR (?1006h) emits SGR wheel sequences
+        ctrl.onRemoteOutput("\u{1B}[?1006h")
+        ctrl.handleViewportScroll(linesDelta: 1, col0Based: 5, row0Based: 3)
+        ctrl.handleViewportScroll(linesDelta: -1, col0Based: 5, row0Based: 3)
+        XCTAssertEqual(sentWire, ["\u{1B}[<64;6;4M", "\u{1B}[<65;6;4M"])
+
+        // Full C1 control range \u{0080}-\u{009F} is flagged by PasteGuard
+        for c1 in ["\u{0080}", "\u{0085}", "\u{0090}", "\u{009D}", "\u{009F}"] {
+            let insp = PasteGuard.inspect("echo \(c1)test", bracketedPasteActive: true)
+            XCTAssertTrue(insp.needsConfirm, "Expected C1 scalar \\u{\(String(c1.unicodeScalars.first!.value, radix: 16))} to require confirm")
+            XCTAssertTrue(insp.warnings.contains(where: { $0.kind == .danger }))
+        }
     }
 }
