@@ -83,7 +83,7 @@ final class AppViewModel: ObservableObject {
         self.touchSensitivity = TouchSensitivity(rawValue: defaults.string(forKey: kTouchSensitivity) ?? "standard") ?? .standard
         self.touchInertiaEnabled = (defaults.object(forKey: kTouchInertia) as? Bool) ?? true
         let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "1.1.0"
+        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "1.1.1"
         refreshBiometricCapability()
     }
 
@@ -142,7 +142,7 @@ final class AppViewModel: ObservableObject {
         try? dataDir.setResourceValues(resourceValues)
 
         let tempDir = fm.temporaryDirectory.appendingPathComponent("GravitySSH-Temp", isDirectory: true)
-        if fm.fileExists(atPath: tempDir.path) { try? fm.removeItem(at: tempDir) }
+        if fm.fileExists(atPath: tempDir.path) { try? fm.removeItem(atPath: tempDir) }
         try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
         return (dataDir, tempDir)
     }
