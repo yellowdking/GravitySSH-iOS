@@ -315,7 +315,7 @@ struct ShortcutCenterView: View {
             vm.showToast("请先连接主机", isError: true)
             return
         }
-        vm.sendTerminalString(sessionId: sid, text: command.hasSuffix("\n") ? command : command + "\n")
+        vm.executeTerminalCommand(sessionId: sid, command: command)
         vm.selectedTab = .terminal
     }
 }
