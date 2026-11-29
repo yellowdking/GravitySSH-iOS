@@ -31,8 +31,9 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
     private var tapFlashCell: (row: Int, col: Int)?
     private var tapFlashWorkItem: DispatchWorkItem?
     private var draggingHandle: SelectionHandle = .none
-    private var lastPanPoint = CGPoint.zero
+    private var lastPanTranslation = CGPoint.zero
     private var lastPanTimestamp: TimeInterval = 0
+    private var isIndirectScroll = false
     private var scrollPixelAccum: CGFloat = 0
     private var pinchBaseFontSize: CGFloat = 14
 
@@ -43,6 +44,12 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         contentMode = .redraw
         setupGestures()
         onMarkedTextChanged = { [weak self] in self?.setNeedsDisplay() }
+        onPasteText = { [weak self] raw in
+            guard let ctrl = self?.controller else { return }
+            ctrl.selection = nil
+            ctrl.scrollToBottom()
+            ctrl.pasteText(raw, pasteGuardEnabled: true)
+        }
     }
 
     @available(*, unavailable)
@@ -282,6 +289,7 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         longPress.minimumPressDuration = 0.38
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
+        pan.allowedScrollTypesMask = .all
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         [tap, longPress, pan, pinch].forEach(addGestureRecognizer)
     }
@@ -333,26 +341,28 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         guard let ctrl = controller else { return }
         let snap = ctrl.snapshot
         let loc = gr.location(in: self)
+        let trans = gr.translation(in: self)
         let now = CACurrentMediaTime()
 
         switch gr.state {
         case .began:
             cancelFling()
             selectionHaptic.prepare()
-            lastPanPoint = loc; lastPanTimestamp = now; scrollPixelAccum = 0
+            isIndirectScroll = (gr.numberOfTouches == 0)
+            lastPanTranslation = trans; lastPanTimestamp = now; scrollPixelAccum = 0
             touchEngine.reset()
-            draggingHandle = ctrl.selection.map {
+            draggingHandle = isIndirectScroll ? .none : (ctrl.selection.map {
                 TerminalSelectionHelper.hitTestHandle(
                     x: loc.x, y: loc.y, selection: $0,
                     cellW: fontSet.cellWidth, cellH: fontSet.cellHeight,
                     padX: Self.padX, padY: Self.padY, radiusPt: 26
                 )
-            } ?? .none
+            } ?? .none)
 
         case .changed:
-            let dx = loc.x - lastPanPoint.x, dy = loc.y - lastPanPoint.y
+            let dx = trans.x - lastPanTranslation.x, dy = trans.y - lastPanTranslation.y
             let dt = max(0.004, now - lastPanTimestamp)
-            lastPanPoint = loc; lastPanTimestamp = now
+            lastPanTranslation = trans; lastPanTimestamp = now
 
             if draggingHandle != .none, let sel = ctrl.selection {
                 let target = pointToCell(loc, snap: snap)
@@ -366,7 +376,7 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                 return
             }
 
-            if touchMode == .cursor || (touchMode == .auto && snap.altScreen) {
+            if !isIndirectScroll && (touchMode == .cursor || (touchMode == .auto && snap.altScreen)) {
                 if snap.scrollOffset > 0 { ctrl.scrollToBottom() }
                 let drag = touchEngine.onDragDelta(
                     dxPt: dx, dyPt: dy, dtSec: dt,
@@ -382,20 +392,15 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                 let linesDelta = Int(scrollPixelAccum / fontSet.cellHeight)
                 if linesDelta != 0 {
                     scrollPixelAccum -= CGFloat(linesDelta) * fontSet.cellHeight
-                    if snap.altScreen && ctrl.isMouseTrackingEnabled() {
-                        let cell = pointToCell(loc, snap: snap)
-                        for _ in 0..<min(8, abs(linesDelta)) {
-                            _ = ctrl.sendSgrMouseWheel(up: linesDelta > 0, col0Based: cell.col, row0Based: cell.row)
-                        }
-                    } else {
-                        ctrl.scrollByLines(linesDelta)
-                    }
+                    let cell = pointToCell(loc, snap: snap)
+                    ctrl.handleViewportScroll(linesDelta: linesDelta, col0Based: cell.col, row0Based: cell.row)
                 }
             }
 
         case .ended, .cancelled:
-            if draggingHandle != .none { draggingHandle = .none; return }
-            let useCursor = touchMode == .cursor || (touchMode == .auto && snap.altScreen)
+            if draggingHandle != .none { draggingHandle = .none; isIndirectScroll = false; return }
+            let useCursor = !isIndirectScroll && (touchMode == .cursor || (touchMode == .auto && snap.altScreen))
+            isIndirectScroll = false
             if useCursor && touchInertiaEnabled && gr.state == .ended {
                 let vel = gr.velocity(in: self)
                 scheduleFlingPulses(touchEngine.computeFlingSchedule(
