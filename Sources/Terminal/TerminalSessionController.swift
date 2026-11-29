@@ -164,18 +164,19 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     }
 
     func sendKey(_ key: TerminalSpecialKey) {
+        let app = buffer.applicationCursorKeys
         let seq: String
         switch key {
         case .esc: seq = "\u{1B}"
         case .tab: seq = "\t"
         case .enter: seq = "\r"
         case .backspace: seq = "\u{7F}"
-        case .up: seq = TerminalModes.arrowSequence(dir: .up, applicationCursorKeys: buffer.applicationCursorKeys)
-        case .down: seq = TerminalModes.arrowSequence(dir: .down, applicationCursorKeys: buffer.applicationCursorKeys)
-        case .left: seq = TerminalModes.arrowSequence(dir: .left, applicationCursorKeys: buffer.applicationCursorKeys)
-        case .right: seq = TerminalModes.arrowSequence(dir: .right, applicationCursorKeys: buffer.applicationCursorKeys)
-        case .home: seq = buffer.applicationCursorKeys ? "\u{1B}OH" : "\u{1B}[H"
-        case .end: seq = buffer.applicationCursorKeys ? "\u{1B}OF" : "\u{1B}[F"
+        case .up: seq = TerminalModes.arrowSequence(dir: .up, applicationCursorKeys: app)
+        case .down: seq = TerminalModes.arrowSequence(dir: .down, applicationCursorKeys: app)
+        case .left: seq = TerminalModes.arrowSequence(dir: .left, applicationCursorKeys: app)
+        case .right: seq = TerminalModes.arrowSequence(dir: .right, applicationCursorKeys: app)
+        case .home: seq = app ? "\u{1B}OH" : "\u{1B}[H"
+        case .end: seq = app ? "\u{1B}OF" : "\u{1B}[F"
         case .pageUp: seq = "\u{1B}[5~"
         case .pageDown: seq = "\u{1B}[6~"
         case .delete: seq = "\u{1B}[3~"
@@ -187,24 +188,21 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     func sendArrow(_ dir: CursorDir, repeat count: Int = 1) -> String {
         guard count > 0 else { return "" }
         let seq = String(repeating: TerminalModes.arrowSequence(dir: dir, applicationCursorKeys: buffer.applicationCursorKeys), count: min(500, count))
-        sendRawString(seq)
-        return seq
+        sendRawString(seq); return seq
     }
 
     @discardableResult
     func sendSgrMouseTap(col0Based: Int, row0Based: Int) -> String {
         let (rows, cols) = buffer.screenSize()
         let seq = TerminalModes.sgrMouseTapSequence(col0Based: col0Based, row0Based: row0Based, cols: cols, rows: rows)
-        sendRawString(seq)
-        return seq
+        sendRawString(seq); return seq
     }
 
     @discardableResult
     func sendSgrMouseWheel(up: Bool, col0Based: Int, row0Based: Int) -> String {
         let (rows, cols) = buffer.screenSize()
         let seq = TerminalModes.sgrMouseWheelSequence(up: up, col0Based: col0Based, row0Based: row0Based, cols: cols, rows: rows)
-        sendRawString(seq)
-        return seq
+        sendRawString(seq); return seq
     }
 
     func toggleCtrl() { ctrlActive.toggle() }
@@ -215,39 +213,49 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     func isBracketedPasteEnabled() -> Bool { buffer.bracketedPaste }
     func isAlternateScreen() -> Bool { buffer.isAltScreen }
 
-    func handlePaste(_ rawText: String, pasteGuardEnabled: Bool) {
+    static func formatPastePayload(_ payload: String, bracketed: Bool) -> String { PasteGuard.formatPastePayload(payload, bracketed: bracketed) }
+    func pasteText(_ rawText: String, pasteGuardEnabled: Bool = true) { handlePaste(rawText, pasteGuardEnabled: pasteGuardEnabled) }
+
+    func handlePaste(_ rawText: String, pasteGuardEnabled: Bool = true) {
         let sanitized = PasteGuard.sanitizePasteText(rawText)
         guard !sanitized.isEmpty else { return }
         let bpActive = buffer.bracketedPaste
         if pasteGuardEnabled {
             let inspection = PasteGuard.inspect(sanitized, bracketedPasteActive: bpActive)
-            if inspection.needsConfirm {
-                DispatchQueue.main.async { [weak self] in
-                    self?.pendingPasteText = sanitized
-                    self?.pendingPasteInspection = inspection
-                }
-                return
-            }
+            if inspection.needsConfirm { setPendingPasteState(text: sanitized, inspection: inspection); return }
         }
         dispatchPastePayload(sanitized, bracketed: bpActive)
     }
 
-    func confirmPendingPaste(purifyHidden: Bool) {
-        guard let pending = pendingPasteText else { return }
-        let payload = purifyHidden ? PasteGuard.stripHiddenChars(pending) : pending
-        pendingPasteText = nil
-        pendingPasteInspection = nil
+    func fillInput(_ rawText: String, pasteGuardEnabled: Bool = true) {
+        var sanitized = PasteGuard.sanitizePasteText(rawText)
+        while sanitized.last == "\n" { sanitized.removeLast() }
+        guard !sanitized.isEmpty else { return }
+        let bpActive = buffer.bracketedPaste
+        if (!bpActive && sanitized.contains("\n")) || pasteGuardEnabled {
+            let inspection = PasteGuard.inspect(sanitized, bracketedPasteActive: bpActive)
+            if inspection.needsConfirm { setPendingPasteState(text: sanitized, inspection: inspection); return }
+        }
+        dispatchPastePayload(sanitized, bracketed: bpActive)
+    }
+
+    func confirmPendingPaste(approvedText: String? = nil, purifyHidden: Bool = false) {
+        guard let base = approvedText ?? pendingPasteText else { return }
+        let payload = purifyHidden ? PasteGuard.stripHiddenChars(base) : base
+        pendingPasteText = nil; pendingPasteInspection = nil
         dispatchPastePayload(payload, bracketed: buffer.bracketedPaste)
     }
 
-    func cancelPendingPaste() {
-        pendingPasteText = nil
-        pendingPasteInspection = nil
+    func cancelPendingPaste() { pendingPasteText = nil; pendingPasteInspection = nil }
+
+    func dispatchPastePayload(_ payload: String, bracketed: Bool) {
+        let wire = Self.formatPastePayload(payload, bracketed: bracketed)
+        if !wire.isEmpty { sendRawString(wire) }
     }
 
-    private func dispatchPastePayload(_ payload: String, bracketed: Bool) {
-        guard !payload.isEmpty else { return }
-        sendRawString(bracketed ? "\u{1B}[200~\(payload)\u{1B}[201~" : payload)
+    private func setPendingPasteState(text: String, inspection: PasteInspection) {
+        let apply = { [weak self] in self?.pendingPasteText = text; self?.pendingPasteInspection = inspection }
+        if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
     }
 
     func applyCompletion(_ item: CompletionItem) {
@@ -262,21 +270,26 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         if !wire.isEmpty { sendRawString(wire) }
     }
 
-    func scrollByLines(_ delta: Int) {
-        guard !buffer.isAltScreen else { return }
-        let next = max(0, min(snapshot.scrollbackSize, scrollOffset + delta))
-        if next != scrollOffset {
-            scrollOffset = next
-            selection = nil
-            scheduleSnapshotPublish(immediate: true)
+    func handleViewportScroll(linesDelta: Int, col0Based: Int = 0, row0Based: Int = 0) {
+        guard linesDelta != 0 else { return }
+        guard buffer.isAltScreen else { scrollByLines(linesDelta); return }
+        let count = min(8, abs(linesDelta)), up = linesDelta > 0
+        if buffer.mouseTrackingEnabled {
+            guard buffer.sgrMouseMode else { return }
+            for _ in 0..<count { _ = sendSgrMouseWheel(up: up, col0Based: col0Based, row0Based: row0Based) }
+        } else {
+            for _ in 0..<count { sendKey(up ? .up : .down) }
         }
     }
 
+    func scrollByLines(_ delta: Int) {
+        guard !buffer.isAltScreen else { return }
+        let next = max(0, min(snapshot.scrollbackSize, scrollOffset + delta))
+        if next != scrollOffset { scrollOffset = next; selection = nil; scheduleSnapshotPublish(immediate: true) }
+    }
+
     func scrollToBottom() {
-        if scrollOffset != 0 {
-            scrollOffset = 0
-            scheduleSnapshotPublish(immediate: true)
-        }
+        if scrollOffset != 0 { scrollOffset = 0; scheduleSnapshotPublish(immediate: true) }
     }
 
     func updateVelocityBadge(_ sample: VelocitySample) {
