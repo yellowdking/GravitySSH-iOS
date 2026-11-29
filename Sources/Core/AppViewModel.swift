@@ -142,7 +142,7 @@ final class AppViewModel: ObservableObject {
         try? dataDir.setResourceValues(resourceValues)
 
         let tempDir = fm.temporaryDirectory.appendingPathComponent("GravitySSH-Temp", isDirectory: true)
-        if fm.fileExists(atPath: tempDir.path) { try? fm.removeItem(atPath: tempDir) }
+        if fm.fileExists(atPath: tempDir.path) { try? fm.removeItem(at: tempDir) }
         try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
         return (dataDir, tempDir)
     }
