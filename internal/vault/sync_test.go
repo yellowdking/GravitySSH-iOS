@@ -272,5 +272,8 @@ func TestVaultSyncMergePreservesSecretsAndPreventsHijack(t *testing.T) {
 			t.Fatalf("preset tpl-bbr lost its PresetID: %+v", tpl)
 		}
 	}
-}
 
+	if _, err := store.ImportSyncBundle(models.SyncBundle{SchemaVersion: 99}, "merge"); err == nil || err.Error() != "版本不兼容，请将两端升级至最新版本" {
+		t.Fatalf("unexpected schema version error: %v", err)
+	}
+}
