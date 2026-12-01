@@ -113,7 +113,7 @@ func (m *Manager) SendToDevice(ctx context.Context, store *vault.Store, deviceID
 // StartDeviceBind starts Flow 1 pairing as Initiator (mode=1 QR OOB or mode=2 8-char+SAS).
 func (m *Manager) StartDeviceBind(ctx context.Context, store *vault.Store, mode int, includeRelay bool) (models.SyncFlowSession, error) {
 	if mode != synccrypto.ModeQROOB && mode != synccrypto.ModeCommitSAS {
-		return models.SyncFlowSession{}, errors.New("配对模式无效（支持 1=扫码 或 2=房间码+安全码）")
+		return models.SyncFlowSession{}, errors.New("配对模式无效")
 	}
 	cli, _, _, err := m.getOrCreateClient(store)
 	if err != nil {
@@ -273,7 +273,7 @@ func (m *Manager) AcceptDeviceBind(ctx context.Context, store *vault.Store, code
 // StartOneShotSend starts a Flow 1 one-shot transfer over Mode A zero-disk streaming pipe.
 func (m *Manager) StartOneShotSend(ctx context.Context, store *vault.Store, mode int, includeRelay bool) (models.SyncFlowSession, error) {
 	if mode != synccrypto.ModeQROOB && mode != synccrypto.ModeCommitSAS {
-		return models.SyncFlowSession{}, errors.New("发送模式无效（支持 1=扫码速传 或 2=房间码+安全码）")
+		return models.SyncFlowSession{}, errors.New("发送模式无效")
 	}
 	cli, _, _, err := m.getOrCreateClient(store)
 	if err != nil {
@@ -442,4 +442,3 @@ func (m *Manager) StartReceive(ctx context.Context, store *vault.Store, codeOrUR
 		State:     "waiting_peer",
 	}, nil
 }
-
