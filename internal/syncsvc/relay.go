@@ -8,9 +8,11 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -228,6 +230,12 @@ func FormatSyncError(err error) error {
 		return errors.New("数据校验失败，已拒绝导入")
 	case envelope.ErrCodeUnsupportedVersion:
 		return errors.New("版本不兼容，请将两端升级至最新版本")
+	case envelope.ErrCodeKeystoreError, envelope.ErrCodeStorageIO:
+		return errors.New("本地数据读写失败")
+	case envelope.ErrCodeCancelled:
+		return errors.New("同步操作已取消")
+	case envelope.ErrCodeBadRequest:
+		return errors.New("同步请求无效")
 	default:
 		if safeMsg != "" {
 			return errors.New(safeMsg)
@@ -238,14 +246,22 @@ func FormatSyncError(err error) error {
 
 // buildPinnedControlClient creates a short-lived TLS 1.3 + SPKI-pinned HTTP client for zero-blob ACK burn.
 func buildPinnedControlClient(profile *envelope.RelayProfile) (*http.Client, error) {
+	if profile == nil {
+		return nil, envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "relay profile is nil", nil)
+	}
+	origin, err := synccrypto.CanonicalRelayOrigin(profile.Endpoint)
+	if err != nil {
+		return nil, envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, err.Error(), nil)
+	}
+	parsedOrigin, _ := url.Parse(origin)
 	pins, err := envelope.NormalizeSPKIPins(profile.SPKIPins, profile.SPKISHA256, profile.SPKIPin)
 	if err != nil {
 		return nil, err
 	}
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	if profile.TLSMode == envelope.TLSModeSPKIPin || len(pins) > 0 {
-		if len(pins) == 0 {
-			return nil, envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "spki_pin mode requires SPKI pin", nil)
+		if len(pins) == 0 || len(pins) > envelope.MaxSPKIPins {
+			return nil, envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "spki_pin mode requires 1..8 valid 64-hex SPKI pins", nil)
 		}
 		expectedPins := append([]string(nil), pins...)
 		tlsCfg.InsecureSkipVerify = true
@@ -269,6 +285,12 @@ func buildPinnedControlClient(profile *envelope.RelayProfile) (*http.Client, err
 			}
 			return nil
 		}
+	} else if profile.TLSMode == "" || profile.TLSMode == envelope.TLSModeSystemCA {
+		if parsedOrigin.Scheme == "https" && synccrypto.IsIPHost(parsedOrigin.Hostname()) {
+			return nil, envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "bare IP relay requires spki_pin mode and 64-hex SPKI pin", nil)
+		}
+	} else {
+		return nil, envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "unsupported tls_mode", nil)
 	}
 	return &http.Client{
 		Timeout: 15 * time.Second,
@@ -284,6 +306,72 @@ func buildPinnedControlClient(profile *envelope.RelayProfile) (*http.Client, err
 			return http.ErrUseLastResponse
 		},
 	}, nil
+}
+
+const maxAckAutoClockSkewSec = int64(365 * 86400)
+
+func decodeAckWireError(statusCode int, hdr http.Header, body []byte) error {
+	if statusCode == http.StatusNotFound && len(bytes.TrimSpace(body)) == 0 {
+		return envelope.NewError(envelope.ErrCodeAuthFailed, false, statusCode, "relay rejected authentication (silent 404)", nil)
+	}
+	var raw map[string]any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(&raw); err == nil {
+		if code, ok := raw["error"].(string); ok && code != "" {
+			msg, _ := raw["message"].(string)
+			retryable, _ := raw["retryable"].(bool)
+			details := make(map[string]any)
+			for k, v := range raw {
+				if k == "error" || k == "message" || k == "retryable" {
+					continue
+				}
+				details[k] = v
+			}
+			if ra := hdr.Get("Retry-After"); ra != "" {
+				details["retry_after"] = ra
+			}
+			if len(details) == 0 {
+				details = nil
+			}
+			return envelope.NewError(code, retryable, statusCode, msg, details)
+		}
+	}
+	if statusCode == http.StatusNotFound {
+		return envelope.NewError(envelope.ErrCodeAuthFailed, false, statusCode, "relay returned stealth 404", nil)
+	}
+	return envelope.NewError(envelope.ErrCodeRelayUnreachable, statusCode >= 500, statusCode, "unexpected relay status "+strconv.Itoa(statusCode), nil)
+}
+
+func extractAckServerTS(details map[string]any) (int64, bool) {
+	for _, key := range []string{"server_ts", "server_unix"} {
+		v, ok := details[key]
+		if !ok {
+			continue
+		}
+		switch n := v.(type) {
+		case json.Number:
+			if i, err := strconv.ParseInt(n.String(), 10, 64); err == nil && i > 0 && i <= envelope.MaxSafeIntJS {
+				return i, true
+			}
+			if f, err := strconv.ParseFloat(n.String(), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 1 && f <= float64(envelope.MaxSafeIntJS) {
+				return int64(f), true
+			}
+		case float64:
+			if !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 1 && n <= float64(envelope.MaxSafeIntJS) {
+				return int64(n), true
+			}
+		case int64:
+			if n > 0 && n <= envelope.MaxSafeIntJS {
+				return n, true
+			}
+		case string:
+			if i, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil && i > 0 && i <= envelope.MaxSafeIntJS {
+				return i, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // ackSpoolItemDirect sends an Ed25519-signed POST /v1/spool/{item_id}/ack directly without downloading blobs.
@@ -333,21 +421,45 @@ func ackSpoolItemDirect(
 
 		resp, err := httpCli.Do(req)
 		if err != nil {
+			if se, ok := envelope.AsSyncError(err); ok {
+				return se
+			}
+			if ctx != nil && ctx.Err() == context.Canceled {
+				return envelope.WrapError(envelope.ErrCodeCancelled, false, 0, "operation cancelled", err)
+			}
+			if strings.Contains(err.Error(), "x509:") || strings.Contains(err.Error(), "tls:") {
+				return envelope.WrapError(envelope.ErrCodeTLSCertInvalid, false, 0, "tls certificate verification failed", err)
+			}
 			return envelope.WrapError(envelope.ErrCodeRelayUnreachable, true, 0, "ack inbox item", err)
 		}
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024+1))
 		_ = resp.Body.Close()
+		if len(respBody) > 64*1024 {
+			respBody = respBody[:64*1024]
+		}
 
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 || resp.StatusCode == http.StatusNotFound {
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return nil
 		}
-		if resp.StatusCode == http.StatusConflict && attempt == 0 {
-			if srvTS, pErr := strconv.ParseInt(strings.TrimSpace(resp.Header.Get(synccrypto.HeaderRelayTS)), 10, 64); pErr == nil && srvTS > 0 {
-				offset = srvTS - time.Now().Unix()
-				continue
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return envelope.NewError(envelope.ErrCodeRelayUnreachable, false, resp.StatusCode, "relay HTTP redirect blocked for credential and SPKI pin safety", nil)
+		}
+		werr := decodeAckWireError(resp.StatusCode, resp.Header, respBody)
+		if se, ok := envelope.AsSyncError(werr); ok {
+			if se.Code == envelope.ErrCodeNotFound {
+				return nil
+			}
+			if se.Code == envelope.ErrCodeClockSkew && attempt == 0 {
+				if srvTS, ok := extractAckServerTS(se.Details); ok {
+					skew := srvTS - time.Now().Unix()
+					if skew >= -maxAckAutoClockSkewSec && skew <= maxAckAutoClockSkewSec {
+						offset = skew
+						continue
+					}
+				}
 			}
 		}
-		return envelope.NewError(envelope.ErrCodeBadRequest, false, resp.StatusCode, fmt.Sprintf("ack failed (HTTP %d): %s", resp.StatusCode, string(respBody)), nil)
+		return werr
 	}
-	return nil
+	return envelope.NewError(envelope.ErrCodeClockSkew, false, 409, "clock skew persisted after calibration retry", nil)
 }
