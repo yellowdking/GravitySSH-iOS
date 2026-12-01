@@ -106,6 +106,7 @@ func startLiveRelay(t *testing.T, spoolMode string) string {
 		"--public-host", "127.0.0.1",
 		"--profile", "standard",
 		"--spool", spoolMode,
+		"--spool-ephemeral-wrap",
 		"--data-dir", dataDir,
 	)
 	if err := serveCmd.Start(); err != nil {
@@ -344,6 +345,84 @@ func TestParcelCodecAlwaysTwoPartRoleFallbacksAndBombGuard(t *testing.T) {
 		}},
 	}); err == nil {
 		t.Fatal("expected >16MiB gzip bomb to be rejected")
+	}
+}
+
+func TestBuiltInRelayAndFormatSyncErrorMinimalistCopy(t *testing.T) {
+	t.Setenv("SYNCTOOL_DEFAULT_RELAY_URI", "")
+	prof, err := BuiltInRelayProfile()
+	if err != nil {
+		t.Fatalf("BuiltInRelayProfile failed: %v", err)
+	}
+	if prof.Endpoint != "https://43.155.231.14:54843" {
+		t.Fatalf("unexpected default endpoint: %s", prof.Endpoint)
+	}
+	if len(prof.SPKIPins) != 1 || prof.SPKIPins[0] != "f7757f3863cfd16d6f3c92c36d48d12fc500058f42a8946987056f6263335da8" {
+		t.Fatalf("unexpected default SPKI pins: %+v", prof.SPKIPins)
+	}
+
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{envelope.NewError(envelope.ErrCodeSpoolDisabled, false, 403, "--spool=off", nil), "当前中继不支持离线暂存，请改用直传"},
+		{envelope.NewError(envelope.ErrCodeCryptoDecryptFailed, false, 0, "chacha20poly1305: auth failed", nil), "数据校验失败，已拒绝导入"},
+		{envelope.NewError(envelope.ErrCodeManifestInvalid, false, 0, "ed25519 signature invalid", nil), "数据校验失败，已拒绝导入"},
+		{envelope.NewError(envelope.ErrCodeUnsupportedVersion, false, 400, "unsupported proto_v 99", nil), "版本不兼容，请将两端升级至最新版本"},
+		{envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "synctool://relay?u=https://1.2.3.4:54843#k=TOP_SECRET", nil), "中继或同步链接格式无效"},
+	}
+	for _, tc := range cases {
+		got := FormatSyncError(tc.err).Error()
+		if got != tc.want {
+			t.Fatalf("FormatSyncError(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+		if strings.Contains(got, "TOP_SECRET") || strings.Contains(got, "ERR_") || strings.Contains(got, "--spool") {
+			t.Fatalf("FormatSyncError leaked technical details or secret: %q", got)
+		}
+	}
+}
+
+func TestLiveOfficialRelayWhenRequested(t *testing.T) {
+	if os.Getenv("GSSH_LIVE_OFFICIAL_RELAY") != "1" {
+		t.Skip("skipping live official relay probe (set GSSH_LIVE_OFFICIAL_RELAY=1 to enable)")
+	}
+	t.Setenv("SYNCTOOL_DEFAULT_RELAY_URI", "")
+	peer := newTestPeer(t, "iOS-Verify")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pingInfo, err := peer.mgr.TestRelay(ctx, peer.store, "")
+	if err != nil {
+		t.Fatalf("live official TestRelay failed: %v", err)
+	}
+	if pingInfo.SpoolMode != "disk" || pingInfo.RTTMs < 0 {
+		t.Fatalf("unexpected live TestRelay result: %+v", pingInfo)
+	}
+
+	cli, prof, mode, err := peer.mgr.getOrCreateClient(peer.store)
+	if err != nil {
+		t.Fatalf("getOrCreateClient failed: %v", err)
+	}
+	pingRaw, err := cli.Ping(ctx)
+	if err != nil {
+		t.Fatalf("live Ping failed: %v", err)
+	}
+	capsRaw, err := cli.Capabilities(ctx)
+	if err != nil {
+		t.Fatalf("live Capabilities failed: %v", err)
+	}
+	hasWrap := false
+	for _, f := range capsRaw.Features {
+		if f == "spool_ephemeral_wrap" {
+			hasWrap = true
+			break
+		}
+	}
+	t.Logf("live relay mode=%s endpoint=%s server_version=%s rtt_ms=%d spool=%s ephemeral_wrap=%v features=%v",
+		mode, prof.Endpoint, pingRaw.ServerVersion, pingInfo.RTTMs, pingInfo.SpoolMode, hasWrap, capsRaw.Features)
+	if pingRaw.ServerVersion != "v0.4.1" || capsRaw.ServerVersion != "v0.4.1" || !hasWrap {
+		t.Fatalf("expected v0.4.1 with spool_ephemeral_wrap=true, got ping=%s caps=%s features=%v",
+			pingRaw.ServerVersion, capsRaw.ServerVersion, capsRaw.Features)
 	}
 }
 
