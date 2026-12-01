@@ -181,13 +181,21 @@ struct SyncReceiveTabView: View {
                     monospaced: true,
                     keyboard: .asciiCapable
                 )
+                .onChange(of: roomOrUriInput) { next in
+                    let norm = SyncInputNormalizer.normalize(next)
+                    if norm.lowercased().hasPrefix("synctool://"), norm != next {
+                        roomOrUriInput = norm
+                    }
+                }
 
                 VStack {
                     Spacer(minLength: 20)
                     Button {
-                        if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !clip.isEmpty {
-                            roomOrUriInput = clip
+                        if let rawClip = UIPasteboard.general.string {
+                            let clip = SyncInputNormalizer.normalize(rawClip)
+                            if !clip.isEmpty {
+                                roomOrUriInput = clip
+                            }
                         }
                     } label: {
                         Image(systemName: "doc.on.clipboard")
@@ -208,12 +216,12 @@ struct SyncReceiveTabView: View {
             }
 
             AgPrimaryButton(title: "接收") {
-                let clean = roomOrUriInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                let clean = SyncInputNormalizer.normalize(roomOrUriInput)
                 guard !clean.isEmpty else { return }
                 roomOrUriInput = ""
                 Task { await vm.startReceive(clean) }
             }
-            .disabled(roomOrUriInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isAnyFlowBusy)
+            .disabled(SyncInputNormalizer.normalize(roomOrUriInput).isEmpty || isAnyFlowBusy)
         }
     }
 
