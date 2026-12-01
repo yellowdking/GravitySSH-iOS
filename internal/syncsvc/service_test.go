@@ -4,21 +4,29 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yellowdking/GravitySSH-iOS/internal/models"
 	"github.com/yellowdking/GravitySSH-iOS/internal/sshkey"
 	"github.com/yellowdking/GravitySSH-iOS/internal/vault"
+	synccrypto "github.com/yellowdking/synctool/sdk/go/crypto"
 	"github.com/yellowdking/synctool/sdk/go/envelope"
 )
 
@@ -369,6 +377,10 @@ func TestBuiltInRelayAndFormatSyncErrorMinimalistCopy(t *testing.T) {
 		{envelope.NewError(envelope.ErrCodeCryptoDecryptFailed, false, 0, "chacha20poly1305: auth failed", nil), "数据校验失败，已拒绝导入"},
 		{envelope.NewError(envelope.ErrCodeManifestInvalid, false, 0, "ed25519 signature invalid", nil), "数据校验失败，已拒绝导入"},
 		{envelope.NewError(envelope.ErrCodeUnsupportedVersion, false, 400, "unsupported proto_v 99", nil), "版本不兼容，请将两端升级至最新版本"},
+		{envelope.NewError(envelope.ErrCodeKeystoreError, false, 0, "open keystore", nil), "本地数据读写失败"},
+		{envelope.NewError(envelope.ErrCodeStorageIO, false, 0, "create synctool temp dir", nil), "本地数据读写失败"},
+		{envelope.NewError(envelope.ErrCodeCancelled, false, 0, "operation cancelled", nil), "同步操作已取消"},
+		{envelope.NewError(envelope.ErrCodeBadRequest, false, 400, "open staging blob", nil), "同步请求无效"},
 		{envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "synctool://relay?u=https://1.2.3.4:54843#k=TOP_SECRET", nil), "中继或同步链接格式无效"},
 	}
 	for _, tc := range cases {
@@ -420,9 +432,193 @@ func TestLiveOfficialRelayWhenRequested(t *testing.T) {
 	}
 	t.Logf("live relay mode=%s endpoint=%s server_version=%s rtt_ms=%d spool=%s ephemeral_wrap=%v features=%v",
 		mode, prof.Endpoint, pingRaw.ServerVersion, pingInfo.RTTMs, pingInfo.SpoolMode, hasWrap, capsRaw.Features)
-	if pingRaw.ServerVersion != "v0.4.1" || capsRaw.ServerVersion != "v0.4.1" || !hasWrap {
-		t.Fatalf("expected v0.4.1 with spool_ephemeral_wrap=true, got ping=%s caps=%s features=%v",
+	if pingRaw.ServerVersion != "v0.4.2" || capsRaw.ServerVersion != "v0.4.2" || !hasWrap {
+		t.Fatalf("expected v0.4.2 with spool_ephemeral_wrap=true, got ping=%s caps=%s features=%v",
 			pingRaw.ServerVersion, capsRaw.ServerVersion, capsRaw.Features)
 	}
 }
 
+func TestAckSpoolItemDirectWireHandling(t *testing.T) {
+	var mode atomic.Int32
+	var skewAttempts atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 1:
+			// Stealth empty-body 404 from auth gate
+			w.WriteHeader(http.StatusNotFound)
+		case 2:
+			// JSON ERR_NOT_FOUND (already burned)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"ERR_NOT_FOUND","message":"not found"}`))
+		case 3:
+			// 409 ERR_CLOCK_SKEW -> 1x retry -> 200 OK
+			if skewAttempts.Add(1) == 1 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = fmt.Fprintf(w, `{"error":"ERR_CLOCK_SKEW","server_ts":%d}`, time.Now().Unix())
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case 4:
+			// 429 ERR_RATE_LIMITED preserved
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "3")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"ERR_RATE_LIMITED","retryable":true,"message":"slow down"}`))
+		case 5:
+			// HTTP 3xx blocked -> ERR_RELAY_UNREACHABLE
+			w.Header().Set("Location", "https://evil.example/ack")
+			w.WriteHeader(http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+
+	leaf := srv.Certificate()
+	pinSum := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+	pinHex := hex.EncodeToString(pinSum[:])
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey failed: %v", err)
+	}
+	prof := &envelope.RelayProfile{
+		RelayID:   synccrypto.DeriveRelayID(srv.URL),
+		Endpoint:  srv.URL,
+		AccessKey: "test-access-key",
+		TLSMode:   envelope.TLSModeSPKIPin,
+		SPKIPins:  []string{pinHex},
+	}
+
+	// Bare IP without spki_pin must be rejected
+	if _, err := buildPinnedControlClient(&envelope.RelayProfile{Endpoint: "https://127.0.0.1:54843"}); !envelope.IsCode(err, envelope.ErrCodeURIInvalid) {
+		t.Fatalf("expected bare IP without spki_pin to return ErrCodeURIInvalid, got %v", err)
+	}
+
+	ctx := context.Background()
+	mode.Store(1)
+	if err := ackSpoolItemDirect(ctx, prof, "mb1", priv, "item-1", 0); !envelope.IsCode(err, envelope.ErrCodeAuthFailed) {
+		t.Fatalf("expected stealth empty 404 -> ErrCodeAuthFailed, got %v", err)
+	}
+
+	mode.Store(2)
+	if err := ackSpoolItemDirect(ctx, prof, "mb1", priv, "item-1", 0); err != nil {
+		t.Fatalf("expected JSON ERR_NOT_FOUND -> nil, got %v", err)
+	}
+
+	mode.Store(3)
+	if err := ackSpoolItemDirect(ctx, prof, "mb1", priv, "item-1", 3600); err != nil {
+		t.Fatalf("expected 409 server_ts calibration + 1x retry -> nil, got %v", err)
+	}
+	if skewAttempts.Load() != 2 {
+		t.Fatalf("expected exactly 2 attempts for 409 skew retry, got %d", skewAttempts.Load())
+	}
+
+	mode.Store(4)
+	if err := ackSpoolItemDirect(ctx, prof, "mb1", priv, "item-1", 0); !envelope.IsCode(err, envelope.ErrCodeRateLimited) {
+		t.Fatalf("expected 429 ERR_RATE_LIMITED preserved, got %v", err)
+	}
+
+	mode.Store(5)
+	if err := ackSpoolItemDirect(ctx, prof, "mb1", priv, "item-1", 0); !envelope.IsCode(err, envelope.ErrCodeRelayUnreachable) {
+		t.Fatalf("expected HTTP 302 -> ErrCodeRelayUnreachable, got %v", err)
+	}
+}
+
+func TestWatchInboxLifecycleAndWrappedURI(t *testing.T) {
+	spoolRelay := startLiveRelay(t, "disk")
+	offRelay := startLiveRelay(t, "off")
+	peer := newTestPeer(t, "iOS-Watch")
+
+	// Wrapped synctool:// URI with spaces, tabs, and CRLF must normalize cleanly.
+	wrapped := "  SYNCTOOL://" + spoolRelay[len("synctool://"):len("synctool://")+12] + "\r\n  \t" + spoolRelay[len("synctool://")+12:] + "  "
+	if _, err := peer.mgr.SetCustomRelay(peer.store, wrapped); err != nil {
+		t.Fatalf("SetCustomRelay with wrapped URI failed: %v", err)
+	}
+	if _, err := peer.mgr.TestRelay(context.Background(), peer.store, wrapped); err != nil {
+		t.Fatalf("TestRelay with wrapped URI failed: %v", err)
+	}
+	if _, _, _, err := validateCodeOrPairURI("  synctool://pair?v=1&\nr=ABCD2345\t&m=2&p=pair  "); err != nil {
+		t.Fatalf("validateCodeOrPairURI with wrapped pair URI failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Start watch on --spool=off relay: watchDesired stays true even if watch goroutine exits.
+	if _, err := peer.mgr.SetCustomRelay(peer.store, offRelay); err != nil {
+		t.Fatalf("SetCustomRelay(off) failed: %v", err)
+	}
+	if err := peer.mgr.StartWatchInbox(ctx, peer.store); err != nil {
+		t.Fatalf("StartWatchInbox failed: %v", err)
+	}
+	peer.mgr.watchMu.Lock()
+	desiredBeforeSwitch := peer.mgr.watchDesired
+	peer.mgr.watchMu.Unlock()
+	if !desiredBeforeSwitch {
+		t.Fatal("expected watchDesired=true")
+	}
+
+	// Switching to spool=disk relay must restart WatchInbox cleanly.
+	if _, err := peer.mgr.SetCustomRelay(peer.store, spoolRelay); err != nil {
+		t.Fatalf("SetCustomRelay(disk) failed: %v", err)
+	}
+	peer.mgr.watchMu.Lock()
+	activeAfterSwitch := peer.mgr.watchCancel != nil && peer.mgr.watchDesired
+	peer.mgr.watchMu.Unlock()
+	if !activeAfterSwitch {
+		t.Fatal("expected WatchInbox restarted on SetCustomRelay")
+	}
+
+	// SetDeviceLabel with 0 active flows must close old client/tempDir immediately and restart WatchInbox.
+	peer.mgr.mu.Lock()
+	oldTmp := peer.mgr.activeTempDir
+	peer.mgr.mu.Unlock()
+	if err := peer.mgr.SetDeviceLabel(peer.store, "iPad-Pro"); err != nil {
+		t.Fatalf("SetDeviceLabel failed: %v", err)
+	}
+	peer.mgr.mu.Lock()
+	retiredCount := len(peer.mgr.retiredClients) + len(peer.mgr.retiredTempDirs)
+	peer.mgr.mu.Unlock()
+	if retiredCount != 0 {
+		t.Fatalf("expected 0 retired clients/tempDirs when no active flows, got %d", retiredCount)
+	}
+	if oldTmp != "" {
+		if _, statErr := os.Stat(oldTmp); !os.IsNotExist(statErr) {
+			t.Fatalf("expected old tempDir %q removed immediately", oldTmp)
+		}
+	}
+	peer.mgr.watchMu.Lock()
+	activeAfterLabel := peer.mgr.watchCancel != nil && peer.mgr.watchDesired
+	peer.mgr.watchMu.Unlock()
+	if !activeAfterLabel {
+		t.Fatal("expected WatchInbox restarted after SetDeviceLabel")
+	}
+
+	// PauseWatchInbox -> cancels active stream while keeping watchDesired=true; ResumeWatchInbox -> restarts it.
+	peer.mgr.PauseWatchInbox()
+	peer.mgr.watchMu.Lock()
+	pausedOK := peer.mgr.watchPaused && peer.mgr.watchDesired && peer.mgr.watchCancel == nil
+	peer.mgr.watchMu.Unlock()
+	if !pausedOK {
+		t.Fatal("expected PauseWatchInbox to cancel watch while keeping watchDesired=true")
+	}
+	peer.mgr.ResumeWatchInbox()
+	peer.mgr.watchMu.Lock()
+	resumedOK := !peer.mgr.watchPaused && peer.mgr.watchDesired && peer.mgr.watchCancel != nil
+	peer.mgr.watchMu.Unlock()
+	if !resumedOK {
+		t.Fatal("expected ResumeWatchInbox to restore active watch")
+	}
+
+	// StopWatchInbox clears watchDesired so ResumeWatchInbox/RestartWatchInboxIfDesired do not restart.
+	peer.mgr.StopWatchInbox()
+	peer.mgr.ResumeWatchInbox()
+	peer.mgr.RestartWatchInboxIfDesired()
+	peer.mgr.watchMu.Lock()
+	stoppedOK := !peer.mgr.watchDesired && peer.mgr.watchCancel == nil
+	peer.mgr.watchMu.Unlock()
+	if !stoppedOK {
+		t.Fatal("expected StopWatchInbox to stay stopped across Resume/Restart")
+	}
+}
