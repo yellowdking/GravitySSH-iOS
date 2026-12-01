@@ -185,3 +185,34 @@ func TestBuildLinuxMetricsCmdExcludesSnapLoopAndSupportsAlpineFallback(t *testin
 		}
 	}
 }
+
+func TestGetSessionMetricsSkipsWhenSuspended(t *testing.T) {
+	var execCalls int
+	cli := startMockSSHSFTPServer(t, &mFS{m: map[string]*mNode{}}, func(cmd string) (string, uint32) {
+		execCalls++
+		return "UNSUPPORTED\n", 0
+	})
+
+	m := NewManager(nil, nil)
+	m.sessions["s1"] = &sessionState{
+		dialRes:  &DialResult{Client: cli},
+		stopCh:   make(chan struct{}),
+		dirCache: map[string]dirCacheEntry{},
+	}
+
+	m.SetSuspended(true)
+	if _, err := m.GetSessionMetrics("s1"); err == nil {
+		t.Fatal("expected GetSessionMetrics to return error while suspended")
+	}
+	if execCalls != 0 {
+		t.Fatalf("expected 0 SSH exec calls while suspended, got %d", execCalls)
+	}
+
+	m.SetSuspended(false)
+	if _, err := m.GetSessionMetrics("s1"); err != nil {
+		t.Fatalf("expected GetSessionMetrics to succeed after resume, got %v", err)
+	}
+	if execCalls != 1 {
+		t.Fatalf("expected 1 SSH exec call after resume, got %d", execCalls)
+	}
+}

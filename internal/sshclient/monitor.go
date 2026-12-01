@@ -46,6 +46,9 @@ func buildLinuxMetricsCmd(needCores, gpuChecked, hasGPU bool) string {
 
 // GetSessionMetrics samples RTT latency and Linux host resources over the active SSH connection.
 func (m *Manager) GetSessionMetrics(sessionID string) (models.HostMetrics, error) {
+	if m.suspended.Load() {
+		return models.HostMetrics{SessionID: sessionID}, fmt.Errorf("应用已挂起")
+	}
 	sess := m.getSession(sessionID)
 	if sess == nil {
 		return models.HostMetrics{SessionID: sessionID}, fmt.Errorf("会话不存在")
