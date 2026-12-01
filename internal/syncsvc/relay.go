@@ -188,38 +188,51 @@ func FormatSyncError(err error) error {
 	safeMsg := envelope.RedactMessage(se.Message)
 	switch se.Code {
 	case envelope.ErrCodeURIInvalid:
-		return fmt.Errorf("同步链接或中继地址格式无效: %s", safeMsg)
+		return errors.New("中继或同步链接格式无效")
 	case envelope.ErrCodeTLSPinMismatch:
 		return errors.New("中继证书不匹配")
 	case envelope.ErrCodeTLSCertInvalid:
-		return fmt.Errorf("中继证书无效或已过期: %s", safeMsg)
-	case envelope.ErrCodeAuthFailed:
+		return errors.New("中继证书无效或已过期")
+	case envelope.ErrCodeAuthFailed, envelope.ErrCodeUnauthorizedToken:
 		return errors.New("中继密钥验证失败")
 	case envelope.ErrCodeRelayUnreachable:
-		return fmt.Errorf("无法连接到同步中继服务器: %s", safeMsg)
+		return errors.New("无法连接中继服务器")
 	case envelope.ErrCodeSASMismatch:
-		return errors.New("6 位安全核验码不匹配或对方已拒绝核验，房间已销毁")
+		return errors.New("6 位安全码不匹配或对方已拒绝")
 	case envelope.ErrCodeRoomBurned:
-		return errors.New("同步房间已销毁或核验失败，请重新发起")
+		return errors.New("同步房间已销毁，请重新发起")
 	case envelope.ErrCodeHandshakeTimeout, envelope.ErrCodePipePeerTimeout:
-		return errors.New("等待对端响应超时，请确认双方同时在线后重试")
+		return errors.New("等待对端响应超时，请确认双方在线后重试")
 	case envelope.ErrCodeSpoolDisabled:
 		return errors.New("当前中继不支持离线暂存，请改用直传")
-	case envelope.ErrCodeOfflineQuotaExceeded:
-		return errors.New("离线暂存信箱配额已满或数据超限，请清理收件箱或改用实时直传")
+	case envelope.ErrCodeOfflineQuotaExceeded, envelope.ErrCodeChunkTooLarge, envelope.ErrCodeDownloadLimitExceeded:
+		return errors.New("离线暂存空间已满或数据超限，请清理待收配置或改用直传")
 	case envelope.ErrCodeDeviceUntrusted:
-		return errors.New("该设备未配对或已被吊销信任，请重新绑定设备")
-	case envelope.ErrCodeMsgReplayDetected:
-		return errors.New("同步数据包已过期或重复")
+		return errors.New("设备未配对或已解除配对，请重新绑定")
+	case envelope.ErrCodeMsgReplayDetected, envelope.ErrCodeReplayDetected:
+		return errors.New("同步数据已过期或重复")
+	case envelope.ErrCodeClockSkew:
+		return errors.New("设备时间偏差过大，请校准系统时间后重试")
 	case envelope.ErrCodeRateLimited:
-		return errors.New("中继请求过于频繁，请稍后再试")
+		return errors.New("请求过于频繁，请稍后再试")
+	case envelope.ErrCodeRoomBusy, envelope.ErrCodeConflict, envelope.ErrCodeInvalidState:
+		return errors.New("同步房间忙或状态冲突，请重新发起")
 	case envelope.ErrCodeNotFound:
-		return errors.New("同步房间或信箱条目不存在、已过期或已被领取销毁")
+		return errors.New("同步房间或待收配置不存在或已过期")
+	case envelope.ErrCodeCryptoHandshakeFailed,
+		envelope.ErrCodeCryptoDecryptFailed,
+		envelope.ErrCodeCryptoSignatureInvalid,
+		envelope.ErrCodeHashMismatch,
+		envelope.ErrCodeStreamTruncated,
+		envelope.ErrCodeManifestInvalid:
+		return errors.New("数据校验失败，已拒绝导入")
+	case envelope.ErrCodeUnsupportedVersion:
+		return errors.New("版本不兼容，请将两端升级至最新版本")
 	default:
 		if safeMsg != "" {
-			return fmt.Errorf("[%s] %s", se.Code, safeMsg)
+			return errors.New(safeMsg)
 		}
-		return errors.New(se.Code)
+		return errors.New("同步操作失败")
 	}
 }
 
