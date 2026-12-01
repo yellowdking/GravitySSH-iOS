@@ -8,6 +8,7 @@ import (
 )
 
 func (e *coreEngine) cancelAllSyncOnLock() {
+	e.inboxEpoch.Add(1)
 	if e.syncMgr != nil {
 		e.syncMgr.CloseAllOnLock()
 	}
@@ -90,6 +91,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
+		e.inboxEpoch.Add(1)
 		st, err := e.syncMgr.SetCustomRelay(store, req.RawURI)
 		return st, true, err
 
@@ -100,18 +102,11 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err := decodePayload(payloadJSON, &req); err != nil {
 			return nil, true, err
 		}
-		if strings.TrimSpace(req.RawURI) != "" {
-			if _, _, err := e.readyDeps(); err != nil {
-				return nil, true, err
-			}
-			info, err := e.syncMgr.TestRelay(e.bgContext(), nil, req.RawURI)
-			return info, true, err
-		}
 		store, err := e.unlockedStore()
 		if err != nil {
 			return nil, true, err
 		}
-		info, err := e.syncMgr.TestRelay(e.bgContext(), store, "")
+		info, err := e.syncMgr.TestRelay(e.bgContext(), store, req.RawURI)
 		return info, true, err
 
 	case "setSyncDeviceLabel":
@@ -132,6 +127,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
+		e.inboxEpoch.Add(1)
 		items, err := e.syncMgr.ListInbox(e.bgContext(), store)
 		if items == nil {
 			items = []models.SyncInboxItem{}
@@ -144,6 +140,13 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 			return nil, true, err
 		}
 		return true, true, e.syncMgr.StartWatchInbox(e.bgContext(), store)
+
+	case "restartWatchSyncInbox":
+		if _, err := e.unlockedStore(); err != nil {
+			return nil, true, err
+		}
+		e.syncMgr.RestartWatchInboxIfDesired()
+		return true, true, nil
 
 	case "stopWatchSyncInbox":
 		e.syncMgr.StopWatchInbox()
@@ -176,6 +179,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
+		e.inboxEpoch.Add(1)
 		sum, err := e.syncMgr.ApplyInboxItem(e.bgContext(), store, req.ItemID, req.ImportMode)
 		return sum, true, err
 
@@ -190,6 +194,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
+		e.inboxEpoch.Add(1)
 		return true, true, e.syncMgr.DismissInboxItem(e.bgContext(), store, req.ItemID)
 
 	case "revokeSyncDevice":
