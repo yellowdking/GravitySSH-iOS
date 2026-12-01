@@ -279,13 +279,14 @@ func (e *coreEngine) handleSyncEvent(eventName string, payload any) {
 			})
 		}
 	case "sync:inbox_updated":
+		epoch := e.inboxEpoch.Load()
 		go func() {
 			store, err := e.unlockedStore()
 			if err != nil {
 				return
 			}
 			items, lErr := e.syncMgr.ListInbox(e.bgContext(), store)
-			if lErr != nil {
+			if lErr != nil || e.inboxEpoch.Load() != epoch {
 				return
 			}
 			if items == nil {
