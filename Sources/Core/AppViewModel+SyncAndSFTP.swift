@@ -188,16 +188,26 @@ extension AppViewModel {
     // MARK: - Multi-Device Sync
 
     func refreshSync() async {
+        let seq = syncInboxSeq
         if let ov: SyncOverview = try? await core.callEmpty("getSyncOverview") {
             syncOverview = ov
         }
-        if let inbox: [SyncInboxItem] = try? await core.callEmpty("listSyncInbox") {
+        if let inbox: [SyncInboxItem] = try? await core.callEmpty("listSyncInbox"),
+           !lockState.locked, syncInboxSeq == seq {
+            syncInbox = inbox
+        }
+    }
+
+    func refreshSyncInboxQuietly() async {
+        let seq = syncInboxSeq
+        if let inbox: [SyncInboxItem] = try? await core.callEmpty("listSyncInbox"),
+           !lockState.locked, syncInboxSeq == seq {
             syncInbox = inbox
         }
     }
 
     func saveCustomRelay(_ uri: String) async -> Bool {
-        let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = SyncInputNormalizer.normalize(uri)
         guard !trimmed.isEmpty else {
             showToast("请输入中继配置地址", isError: true)
             return false
@@ -206,6 +216,8 @@ extension AppViewModel {
             let relay: SyncRelayStatus = try await core.call("setCustomSyncRelay", ["rawUri": trimmed])
             syncOverview.relay = relay
             syncPingInfo = nil
+            syncInboxSeq &+= 1
+            syncInbox = []
             await refreshSync()
             showToast("已保存自定义中继")
             return true
@@ -220,6 +232,8 @@ extension AppViewModel {
             let relay: SyncRelayStatus = try await core.call("setCustomSyncRelay", ["rawUri": ""])
             syncOverview.relay = relay
             syncPingInfo = nil
+            syncInboxSeq &+= 1
+            syncInbox = []
             await refreshSync()
             showToast("已恢复默认官方中继")
         } catch {
@@ -229,7 +243,8 @@ extension AppViewModel {
 
     func pingRelay(_ rawUri: String = "") async {
         do {
-            let info: SyncPingInfo = try await core.call("testSyncRelay", ["rawUri": rawUri])
+            let clean = SyncInputNormalizer.normalize(rawUri)
+            let info: SyncPingInfo = try await core.call("testSyncRelay", ["rawUri": clean])
             syncPingInfo = info
         } catch {
             syncPingInfo = nil
@@ -316,7 +331,7 @@ extension AppViewModel {
         do {
             let session: SyncFlowSession = try await core.call(
                 "acceptSyncDeviceBind",
-                ["codeOrUri": codeOrUri.trimmingCharacters(in: .whitespacesAndNewlines)]
+                ["codeOrUri": SyncInputNormalizer.normalize(codeOrUri)]
             )
             if activeSyncFlow?.sessionId != session.sessionId {
                 activeSyncFlow = SyncFlowStatus.fromSession(session)
@@ -344,7 +359,7 @@ extension AppViewModel {
         do {
             let session: SyncFlowSession = try await core.call(
                 "startSyncReceive",
-                ["codeOrUri": codeOrUri.trimmingCharacters(in: .whitespacesAndNewlines)]
+                ["codeOrUri": SyncInputNormalizer.normalize(codeOrUri)]
             )
             if activeSyncFlow?.sessionId != session.sessionId {
                 activeSyncFlow = SyncFlowStatus.fromSession(session)
@@ -388,7 +403,7 @@ extension AppViewModel {
         activeSyncFlow = nil
     }
 
-    func applyPreview(previewId: String, mode: String) async {
+    func applyPreview(previewId: String, mode: String) async -> Bool {
         do {
             let summary: SyncImportSummary = try await core.call(
                 "applySyncReceive",
@@ -397,10 +412,15 @@ extension AppViewModel {
             pendingSyncPreview = nil
             activeSyncFlow = nil
             await refreshAll()
-            let total = summary.serversAdded + summary.serversUpdated + summary.keysAdded + summary.keysUpdated
+            let total = summary.serversAdded + summary.serversUpdated
+                + summary.keysAdded + summary.keysUpdated
+                + summary.shortcutsAdded + summary.shortcutsUpdated
+                + summary.templatesAdded + summary.templatesUpdated
             showToast(total > 0 ? "导入完成" : "配置已同步")
+            return true
         } catch {
             showToast(error.localizedDescription, isError: true)
+            return false
         }
     }
 
@@ -421,23 +441,31 @@ extension AppViewModel {
         pendingInboxItemForPreview = item
     }
 
-    func applyInboxItem(itemId: String, mode: String) async {
+    func applyInboxItem(itemId: String, mode: String) async -> Bool {
         do {
-            let _: SyncImportSummary = try await core.call(
+            let summary: SyncImportSummary = try await core.call(
                 "applyInboxSync",
                 ["itemId": itemId, "importMode": mode]
             )
+            syncInboxSeq &+= 1
             pendingInboxItemForPreview = nil
             await refreshAll()
-            showToast("导入完成")
+            let total = summary.serversAdded + summary.serversUpdated
+                + summary.keysAdded + summary.keysUpdated
+                + summary.shortcutsAdded + summary.shortcutsUpdated
+                + summary.templatesAdded + summary.templatesUpdated
+            showToast(total > 0 ? "导入完成" : "配置已同步")
+            return true
         } catch {
             showToast(error.localizedDescription, isError: true)
+            return false
         }
     }
 
     func dismissInboxItem(_ itemId: String) async {
         do {
             let _: Bool = try await core.call("dismissInboxItem", ["itemId": itemId])
+            syncInboxSeq &+= 1
             if pendingInboxItemForPreview?.itemId == itemId {
                 pendingInboxItemForPreview = nil
             }
