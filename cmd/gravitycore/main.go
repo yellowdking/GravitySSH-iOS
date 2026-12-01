@@ -162,7 +162,7 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 	}
 	ver := strings.TrimSpace(appVersion)
 	if ver == "" {
-		ver = "1.1.1"
+		ver = "1.1.2"
 	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
@@ -265,7 +265,7 @@ func (e *coreEngine) getAppVersion() string {
 	if e.appVersion != "" {
 		return e.appVersion
 	}
-	return "1.1.1"
+	return "1.1.2"
 }
 
 func (e *coreEngine) readyDeps() (*vault.Store, *sshclient.Manager, error) {
