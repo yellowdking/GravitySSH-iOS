@@ -69,6 +69,8 @@ final class AppViewModel: ObservableObject {
     private var hasBootstrapped = false
     private var enteredBackgroundAt: Date?
     private var toastDismissTask: Task<Void, Never>?
+    @Published private(set) var isSceneActive: Bool = true
+    var syncInboxSeq: UInt64 = 0
     var completionTask: Task<Void, Never>?
     var resizeTasks: [String: Task<Void, Never>] = [:]
     nonisolated let controllerRegistry = ControllerRegistry()
@@ -83,7 +85,7 @@ final class AppViewModel: ObservableObject {
         self.touchSensitivity = TouchSensitivity(rawValue: defaults.string(forKey: kTouchSensitivity) ?? "standard") ?? .standard
         self.touchInertiaEnabled = (defaults.object(forKey: kTouchInertia) as? Bool) ?? true
         let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "1.1.2"
+        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "1.1.3"
         refreshBiometricCapability()
     }
 
@@ -157,6 +159,17 @@ final class AppViewModel: ObservableObject {
                 self?.handleCoreEvent(envelope)
             }
         }
+        bgGuard.onNetworkHandoff = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.handleNetworkHandoff()
+            }
+        }
+    }
+
+    func handleNetworkHandoff() async {
+        guard isSceneActive, !lockState.locked else { return }
+        let _: Bool? = try? await core.callEmpty("restartWatchSyncInbox")
+        await refreshSyncInboxQuietly()
     }
 
     func handleCoreEvent(_ env: CoreEventEnvelope) {
@@ -190,7 +203,10 @@ final class AppViewModel: ObservableObject {
                 }
             }
         case "sync:inbox":
-            if let items = env.items { syncInbox = items }
+            if let items = env.items {
+                syncInboxSeq &+= 1
+                syncInbox = items
+            }
         case "sync:flow":
             guard let status = env.status else { return }
             activeSyncFlow = status
@@ -209,17 +225,22 @@ final class AppViewModel: ObservableObject {
         let lockProtectionActive = lockState.hasPassword || (biometricUnlockEnabled && (biometricAvailable || devicePasscodeAvailable))
         switch phase {
         case .inactive:
+            isSceneActive = false
             if lockProtectionActive || lockState.locked { showPrivacyShield = true }
             bgGuard.updateIdleTimer(activeTerminalVisible: false)
         case .background:
+            isSceneActive = false
             if enteredBackgroundAt == nil { enteredBackgroundAt = Date() }
             if lockProtectionActive || lockState.locked { showPrivacyShield = true }
-            let hasWork = sessions.contains { $0.isConnected || $0.isConnecting } || !activeTransfers.isEmpty || activeSyncFlow != nil
+            let hasWork = sessions.contains { $0.isConnected || $0.isConnecting } || !activeTransfers.isEmpty || activeSyncFlow?.isActiveFlow == true
             bgGuard.handleDidEnterBackground(hasActiveWork: hasWork)
         case .active:
+            isSceneActive = true
             refreshBiometricCapability()
+            var willLock = false
             if let bgTime = enteredBackgroundAt, lockProtectionActive, !lockState.locked,
                autoLockMinutes > 0, Date().timeIntervalSince(bgTime) >= Double(autoLockMinutes * 60) {
+                willLock = true
                 enteredBackgroundAt = nil
                 applyLockedUICleanup()
                 showPrivacyShield = false
@@ -230,6 +251,11 @@ final class AppViewModel: ObservableObject {
             }
             let activeTerm = !lockState.locked && selectedTab == .terminal && (activeSession?.isConnected == true)
             bgGuard.handleWillEnterForeground(activeTerminalVisible: activeTerm)
+            if !willLock && !lockState.locked {
+                Task { @MainActor [weak self] in
+                    await self?.refreshSyncInboxQuietly()
+                }
+            }
         @unknown default:
             break
         }
@@ -313,6 +339,8 @@ final class AppViewModel: ObservableObject {
         activeSyncFlow = nil
         pendingSyncPreview = nil
         pendingInboxItemForPreview = nil
+        syncInboxSeq &+= 1
+        syncInbox.removeAll()
         servers.removeAll(); sshKeys.removeAll(); shortcuts.removeAll(); templates.removeAll(); history.removeAll()
         lockState.locked = true
         syncIdleTimerState()
