@@ -279,6 +279,12 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 	if pv.PreviewID != "" {
 		t.Fatalf("expected buildSyncPreview to reject caching while vault is locked, got %+v", pv)
 	}
+
+	// 4. testSyncRelay (even with explicit rawUri) must be rejected while vault is locked
+	lockedTestResp := eng.CallJSON("testSyncRelay", `{"rawUri":"synctool://relay?v=1&u=https%3A%2F%2F127.0.0.1%3A54843&pin=0000000000000000000000000000000000000000000000000000000000000000#k=test"}`)
+	if !strings.Contains(lockedTestResp, `"ok":false`) || !strings.Contains(lockedTestResp, "保险库已锁定") {
+		t.Fatalf("expected testSyncRelay to reject while vault is locked, got %s", lockedTestResp)
+	}
 }
 
 func TestShortcutFillRejectsMultilineAndExecUsesCRWithoutLF(t *testing.T) {
