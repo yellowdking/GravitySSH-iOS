@@ -158,4 +158,29 @@ final class GravityCoreBridgeTests: XCTestCase {
         XCTAssertEqual(vm.currentRemoteDir(for: "s-home"), "/etc/nginx")
         XCTAssertEqual(vm.sessions.first?.currentDir, "/etc/nginx")
     }
+
+    @MainActor
+    func testSyncPreviewFailurePreservesPendingStateAndInboxSeqUpdates() async throws {
+        let vm = AppViewModel()
+        let preview = SyncReceivePreview(previewId: "missing-preview-id", serverCount: 1)
+        vm.pendingSyncPreview = preview
+        let previewOK = await vm.applyPreview(previewId: preview.previewId, mode: "merge")
+        XCTAssertFalse(previewOK)
+        XCTAssertEqual(vm.pendingSyncPreview?.previewId, "missing-preview-id")
+
+        let inboxItem = SyncInboxItem(itemId: "missing-inbox-id", msgId: "m-1")
+        vm.pendingInboxItemForPreview = inboxItem
+        let inboxOK = await vm.applyInboxItem(itemId: inboxItem.itemId, mode: "merge")
+        XCTAssertFalse(inboxOK)
+        XCTAssertEqual(vm.pendingInboxItemForPreview?.itemId, "missing-inbox-id")
+
+        let seqBefore = vm.syncInboxSeq
+        let inboxJSON = """
+        {"type":"sync:inbox","items":[{"itemId":"item-9","msgId":"msg-9"}]}
+        """
+        let inboxEnv = try JSONDecoder().decode(CoreEventEnvelope.self, from: Data(inboxJSON.utf8))
+        vm.handleCoreEvent(inboxEnv)
+        XCTAssertEqual(vm.syncInboxSeq, seqBefore &+ 1)
+        XCTAssertEqual(vm.syncInbox.map(\.itemId), ["item-9"])
+    }
 }

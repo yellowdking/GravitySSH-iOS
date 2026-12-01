@@ -187,6 +187,41 @@ final class SecurityAndModelsTests: XCTestCase {
             SyncFormatters.redactFragment("中继连接失败: synctool://relay?h=1.2.3.4#k=topsecret"),
             "中继连接失败: synctool://relay?h=1.2.3.4"
         )
+
+        // Wrapped multi-line synctool:// URIs copied from mobile terminals must strip ASCII whitespace.
+        let wrappedRelay = "  SYNCTOOL://relay?v=1&\r\nu=https%3A%2F%2F1.2.3.4%3A54843\t &pin=abc\n #k=secret  "
+        switch SyncQRKind.relay.validate(wrappedRelay) {
+        case .success(let uri):
+            XCTAssertEqual(uri, "SYNCTOOL://relay?v=1&u=https%3A%2F%2F1.2.3.4%3A54843&pin=abc#k=secret")
+        case .failure(let err):
+            XCTFail("Expected wrapped relay URI to normalize cleanly: \(err)")
+        }
+
+        let wrappedPair = "\n  synctool://pair?v=1&r=\r\nABCD2345\t #s=PAIRSECRET \n"
+        switch SyncQRKind.pair.validate(wrappedPair) {
+        case .success(let uri):
+            XCTAssertEqual(uri, "synctool://pair?v=1&r=ABCD2345#s=PAIRSECRET")
+        case .failure(let err):
+            XCTFail("Expected wrapped pair URI to normalize cleanly: \(err)")
+        }
+
+        XCTAssertEqual(SyncInputNormalizer.normalize("  abcd-2345  "), "abcd-2345")
+    }
+
+    func testSyncFlowIsActiveFlowAndInboxSchemaErrorDecoding() throws {
+        for activeState in ["waiting_peer", "awaiting_sas_input", "awaiting_sas_confirm", "transferring"] {
+            XCTAssertTrue(SyncFlowStatus(state: activeState).isActiveFlow, "Expected \(activeState) to be active")
+        }
+        for terminalState in ["ready_preview", "completed", "error", "cancelled", ""] {
+            XCTAssertFalse(SyncFlowStatus(state: terminalState).isActiveFlow, "Expected \(terminalState) to be terminal")
+        }
+
+        let rawItem = """
+        {"itemId":"i-1","msgId":"m-1","senderDeviceId":"dev-1","pairingBroken":false,"errorMessage":"不支持的数据格式"}
+        """
+        let decoded = try JSONDecoder().decode(SyncInboxItem.self, from: Data(rawItem.utf8))
+        XCTAssertFalse(decoded.pairingBroken)
+        XCTAssertEqual(decoded.errorMessage, "不支持的数据格式")
     }
 
     func testKnownHostsFileParserAndFlexibleJSONDecoding() throws {
