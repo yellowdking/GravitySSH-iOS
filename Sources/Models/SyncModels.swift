@@ -302,6 +302,10 @@ struct SyncFlowStatus: Codable, Identifiable, Equatable, Hashable, Sendable {
         message = c.decodeString(.message)
     }
 
+    var isActiveFlow: Bool {
+        ["waiting_peer", "awaiting_sas_input", "awaiting_sas_confirm", "transferring"].contains(state)
+    }
+
     static func fromSession(_ s: SyncFlowSession) -> SyncFlowStatus {
         SyncFlowStatus(
             sessionId: s.sessionId, purpose: s.purpose, role: s.role, mode: s.mode,
@@ -344,5 +348,24 @@ struct SyncImportSummary: Codable, Equatable, Hashable, Sendable {
         keysUpdated = c.decodeInt(.keysUpdated); shortcutsAdded = c.decodeInt(.shortcutsAdded)
         shortcutsUpdated = c.decodeInt(.shortcutsUpdated); templatesAdded = c.decodeInt(.templatesAdded)
         templatesUpdated = c.decodeInt(.templatesUpdated)
+    }
+}
+
+
+enum SyncInputNormalizer {
+    static func normalize(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("synctool://") else {
+            return trimmed
+        }
+        var out = ""
+        out.reserveCapacity(trimmed.count)
+        for scalar in trimmed.unicodeScalars {
+            if scalar == " " || scalar == "\t" || scalar == "\r" || scalar == "\n" {
+                continue
+            }
+            out.unicodeScalars.append(scalar)
+        }
+        return out
     }
 }
