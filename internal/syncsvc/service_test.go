@@ -622,3 +622,4 @@ func TestWatchInboxLifecycleAndWrappedURI(t *testing.T) {
 		t.Fatal("expected StopWatchInbox to stay stopped across Resume/Restart")
 	}
 }
+
