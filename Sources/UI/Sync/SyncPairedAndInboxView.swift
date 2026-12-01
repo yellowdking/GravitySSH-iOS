@@ -135,9 +135,9 @@ struct SyncPairedAndInboxView: View {
                     .foregroundColor(AgPalette.textMuted)
             }
 
-            if item.pairingBroken {
+            if item.pairingBroken || !item.errorMessage.isEmpty {
                 AgBanner(
-                    text: item.errorMessage.isEmpty ? "配对已失效，请重新绑定" : item.errorMessage,
+                    text: !item.errorMessage.isEmpty ? item.errorMessage : "配对已失效，请重新绑定",
                     color: AgPalette.red
                 )
                 AgSecondaryButton(title: "忽略", tint: AgPalette.red) {
@@ -165,7 +165,7 @@ struct SyncPairedAndInboxView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(item.pairingBroken ? AgPalette.red.opacity(0.6) : AgPalette.borderStrong, lineWidth: 1)
+                .strokeBorder((item.pairingBroken || !item.errorMessage.isEmpty) ? AgPalette.red.opacity(0.6) : AgPalette.borderStrong, lineWidth: 1)
         )
     }
 
@@ -321,6 +321,12 @@ struct SyncPairedAndInboxView: View {
                 monospaced: true,
                 keyboard: .asciiCapable
             )
+            .onChange(of: joinCodeInput) { next in
+                let norm = SyncInputNormalizer.normalize(next)
+                if norm.lowercased().hasPrefix("synctool://"), norm != next {
+                    joinCodeInput = norm
+                }
+            }
 
             HStack(spacing: 10) {
                 AgSecondaryButton(title: "扫码绑定", icon: "qrcode.viewfinder", tint: AgPalette.cyan) {
@@ -329,12 +335,12 @@ struct SyncPairedAndInboxView: View {
                 .disabled(isFlowBusy)
 
                 AgPrimaryButton(title: "绑定") {
-                    let clean = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let clean = SyncInputNormalizer.normalize(joinCodeInput)
                     guard !clean.isEmpty else { return }
                     joinCodeInput = ""
                     Task { await vm.acceptDeviceBind(clean) }
                 }
-                .disabled(joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isFlowBusy)
+                .disabled(SyncInputNormalizer.normalize(joinCodeInput).isEmpty || isFlowBusy)
             }
         }
     }
