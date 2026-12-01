@@ -277,3 +277,4 @@ func TestVaultSyncMergePreservesSecretsAndPreventsHijack(t *testing.T) {
 		t.Fatalf("unexpected schema version error: %v", err)
 	}
 }
+
