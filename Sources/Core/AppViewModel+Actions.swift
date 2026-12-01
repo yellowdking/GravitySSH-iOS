@@ -33,9 +33,11 @@ extension AppViewModel {
         if let hist { history = hist }
         if let syncOv { syncOverview = syncOv }
 
+        let inboxSeq = syncInboxSeq
         Task { [weak self] in
             guard let self, !self.lockState.locked else { return }
-            if let inbox: [SyncInboxItem] = try? await self.core.callEmpty("listSyncInbox"), !self.lockState.locked {
+            if let inbox: [SyncInboxItem] = try? await self.core.callEmpty("listSyncInbox"),
+               !self.lockState.locked, self.syncInboxSeq == inboxSeq {
                 self.syncInbox = inbox
             }
         }
@@ -329,7 +331,8 @@ extension AppViewModel {
     }
 
     func pollMetricsIfNeeded(sessionId: String) async {
-        guard settings.monitorBarEnabled, sessions.first(where: { $0.sessionId == sessionId })?.isConnected == true else { return }
+        guard isSceneActive, selectedTab == .terminal, !lockState.locked,
+              settings.monitorBarEnabled, sessions.first(where: { $0.sessionId == sessionId })?.isConnected == true else { return }
         if let metrics: HostMetrics = try? await core.call("getSessionMetrics", ["sessionId": sessionId]) {
             sessionMetrics[sessionId] = metrics
         }
