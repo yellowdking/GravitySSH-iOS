@@ -9,7 +9,7 @@ enum SyncQRKind {
     case pair
 
     func validate(_ raw: String) -> Result<String, SyncQRValidationError> {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = SyncInputNormalizer.normalize(raw)
         guard !trimmed.isEmpty else {
             return .failure(.invalid("二维码内容为空"))
         }

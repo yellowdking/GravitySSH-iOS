@@ -102,7 +102,7 @@ struct SyncRelayCardView: View {
                     Button {
                         guard !isPinging else { return }
                         isPinging = true
-                        let target = customUriInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let target = SyncInputNormalizer.normalize(customUriInput)
                         Task {
                             await vm.pingRelay(target)
                             isPinging = false
@@ -199,6 +199,12 @@ struct SyncRelayCardView: View {
                 monospaced: true,
                 keyboard: .asciiCapable
             )
+            .onChange(of: customUriInput) { next in
+                let norm = SyncInputNormalizer.normalize(next)
+                if norm.lowercased().hasPrefix("synctool://"), norm != next {
+                    customUriInput = norm
+                }
+            }
 
             HStack(spacing: 10) {
                 AgSecondaryButton(title: "扫码配置", icon: "qrcode.viewfinder", tint: AgPalette.cyan) {
@@ -206,7 +212,7 @@ struct SyncRelayCardView: View {
                 }
 
                 AgPrimaryButton(title: "保存", isLoading: isSavingRelay) {
-                    let raw = customUriInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let raw = SyncInputNormalizer.normalize(customUriInput)
                     guard !raw.isEmpty, !isSavingRelay else { return }
                     isSavingRelay = true
                     Task {
@@ -217,7 +223,7 @@ struct SyncRelayCardView: View {
                         }
                     }
                 }
-                .disabled(customUriInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(SyncInputNormalizer.normalize(customUriInput).isEmpty)
             }
 
             if isCustomRelay || !customUriInput.isEmpty {
