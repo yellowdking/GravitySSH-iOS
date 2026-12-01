@@ -59,6 +59,8 @@ type Manager struct {
 	certHealth map[string]relayCertHealth
 
 	watchMu        sync.Mutex
+	watchDesired   bool
+	watchPaused    bool
 	watchCancel    context.CancelFunc
 	watchStore     *vault.Store
 	watchParentCtx context.Context
@@ -378,20 +380,53 @@ func (m *Manager) GetOverview(store *vault.Store) (models.SyncOverview, error) {
 	}, nil
 }
 
+func (m *Manager) hasActiveFlow() bool {
+	m.flowMu.Lock()
+	defer m.flowMu.Unlock()
+	for _, s := range m.flows {
+		if !isTerminalFlowState(s.snapshot().State) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeSyncInput(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	const prefix = "synctool://"
+	if len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+		var b strings.Builder
+		b.Grow(len(trimmed))
+		for i := 0; i < len(trimmed); i++ {
+			switch trimmed[i] {
+			case ' ', '\t', '\r', '\n':
+				continue
+			default:
+				b.WriteByte(trimmed[i])
+			}
+		}
+		return b.String()
+	}
+	return trimmed
+}
+
 // SetCustomRelay validates and persists a custom synctool://relay URI (or resets to default when rawURI == "").
 func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.SyncRelayStatus, error) {
 	ks := store.SyncKeyStore()
-	trimmed := strings.TrimSpace(rawURI)
+	trimmed := normalizeSyncInput(rawURI)
 	if trimmed == "" {
 		if err := ks.SetCustomRelay(nil); err != nil {
 			return models.SyncRelayStatus{}, FormatSyncError(err)
 		}
-		m.StopWatchInbox()
+		wasDesired, parentCtx := m.pauseWatchForRestart(store)
 		m.cancelAllFlows("已切换同步中继，操作已取消")
 		m.resetActiveClient()
 		def, err := BuiltInRelayProfile()
 		if err != nil {
 			return models.SyncRelayStatus{}, FormatSyncError(err)
+		}
+		if wasDesired && parentCtx != nil && parentCtx.Err() == nil && !store.IsLocked() {
+			_ = m.StartWatchInbox(parentCtx, store)
 		}
 		ch := m.getCertHealth(def.RelayID)
 		return BuildRelayStatus(def, "default", ch.expiresAt, ch.rotateRecommended), nil
@@ -404,9 +439,12 @@ func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.Sync
 	if err := ks.SetCustomRelay(prof); err != nil {
 		return models.SyncRelayStatus{}, FormatSyncError(err)
 	}
-	m.StopWatchInbox()
+	wasDesired, parentCtx := m.pauseWatchForRestart(store)
 	m.cancelAllFlows("已切换同步中继，操作已取消")
 	m.resetActiveClient()
+	if wasDesired && parentCtx != nil && parentCtx.Err() == nil && !store.IsLocked() {
+		_ = m.StartWatchInbox(parentCtx, store)
+	}
 	ch := m.getCertHealth(prof.RelayID)
 	return BuildRelayStatus(prof, "custom", ch.expiresAt, ch.rotateRecommended), nil
 }
@@ -417,7 +455,7 @@ func (m *Manager) TestRelay(ctx context.Context, store *vault.Store, rawURI stri
 		prof *envelope.RelayProfile
 		err  error
 	)
-	if trimmed := strings.TrimSpace(rawURI); trimmed != "" {
+	if trimmed := normalizeSyncInput(rawURI); trimmed != "" {
 		prof, err = envelope.ParseRelayURI(trimmed)
 		if err != nil {
 			return models.SyncPingInfo{}, FormatSyncError(err)
@@ -483,6 +521,14 @@ func (m *Manager) SetDeviceLabel(store *vault.Store, label string) error {
 	if err := store.SyncKeyStore().SetLocalLabel(trimmed); err != nil {
 		return FormatSyncError(err)
 	}
-	m.retireClientForLabelChange()
+	wasDesired, parentCtx := m.pauseWatchForRestart(store)
+	if !m.hasActiveFlow() {
+		m.resetActiveClient()
+	} else {
+		m.retireClientForLabelChange()
+	}
+	if wasDesired && parentCtx != nil && parentCtx.Err() == nil && !store.IsLocked() {
+		_ = m.StartWatchInbox(parentCtx, store)
+	}
 	return nil
 }
