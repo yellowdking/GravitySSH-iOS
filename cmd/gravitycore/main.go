@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yellowdking/GravitySSH-iOS/internal/crypto"
 	"github.com/yellowdking/GravitySSH-iOS/internal/sshclient"
@@ -71,6 +72,7 @@ type coreEngine struct {
 	syncMgr         *syncsvc.Manager
 	syncCache       *syncPreviewCache
 	events          *eventQueue
+	inboxEpoch      atomic.Uint64
 	bgCtx           context.Context
 	bgCancel        context.CancelFunc
 	shortcutMu      sync.Mutex
@@ -162,7 +164,7 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 	}
 	ver := strings.TrimSpace(appVersion)
 	if ver == "" {
-		ver = "1.1.2"
+		ver = "1.1.3"
 	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
@@ -265,7 +267,7 @@ func (e *coreEngine) getAppVersion() string {
 	if e.appVersion != "" {
 		return e.appVersion
 	}
-	return "1.1.2"
+	return "1.1.3"
 }
 
 func (e *coreEngine) readyDeps() (*vault.Store, *sshclient.Manager, error) {
@@ -317,9 +319,17 @@ func (e *coreEngine) WaitEvents(timeoutMs, maxBatch int) string {
 func (e *coreEngine) SetSuspended(suspended bool) {
 	e.mu.RLock()
 	sshMgr := e.sshMgr
+	syncMgr := e.syncMgr
 	e.mu.RUnlock()
 	if sshMgr != nil {
 		sshMgr.SetSuspended(suspended)
+	}
+	if syncMgr != nil {
+		if suspended {
+			syncMgr.PauseWatchInbox()
+		} else {
+			syncMgr.ResumeWatchInbox()
+		}
 	}
 }
 
