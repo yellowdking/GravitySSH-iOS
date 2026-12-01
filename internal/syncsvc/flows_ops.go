@@ -170,7 +170,7 @@ func (m *Manager) StartDeviceBind(ctx context.Context, store *vault.Store, mode 
 }
 
 func validateCodeOrPairURI(raw string) (string, *envelope.RelayProfile, bool, error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := normalizeSyncInput(raw)
 	if trimmed == "" {
 		return "", nil, false, errors.New("请输入配对链接或 8 位房间码")
 	}
@@ -243,10 +243,10 @@ func (m *Manager) AcceptDeviceBind(ctx context.Context, store *vault.Store, code
 		}
 		// Persist embedded custom relay only AFTER cryptographic handshake & card verification succeed!
 		if hasRelay && embeddedRelay != nil {
-			wasWatching, parentCtx := m.stopWatchForRelaySwitch(store)
+			wasDesired, parentCtx := m.pauseWatchForRestart(store)
 			_ = ks.SetCustomRelay(embeddedRelay)
 			m.resetActiveClient()
-			if wasWatching && parentCtx != nil && parentCtx.Err() == nil && !store.IsLocked() {
+			if wasDesired && parentCtx != nil && parentCtx.Err() == nil && !store.IsLocked() {
 				_ = m.StartWatchInbox(parentCtx, store)
 			}
 		}
@@ -442,4 +442,3 @@ func (m *Manager) StartReceive(ctx context.Context, store *vault.Store, codeOrUR
 		State:     "waiting_peer",
 	}, nil
 }
-

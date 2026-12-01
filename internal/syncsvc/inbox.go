@@ -75,12 +75,31 @@ func (m *Manager) ListInbox(ctx context.Context, store *vault.Store) ([]models.S
 
 // StartWatchInbox starts a background SSE/Long-Poll inbox watcher emitting "sync:inbox_updated".
 func (m *Manager) StartWatchInbox(ctx context.Context, store *vault.Store) error {
+	if store == nil || store.IsLocked() {
+		return errors.New("保险库已锁定，请先解锁")
+	}
+	m.watchMu.Lock()
+	if m.watchCancel != nil && m.watchStore == store && !m.watchPaused {
+		m.watchDesired = true
+		m.watchMu.Unlock()
+		return nil
+	}
+	m.watchDesired = true
+	m.watchPaused = false
+	m.watchStore = store
+	m.watchParentCtx = ctx
+	m.watchMu.Unlock()
+
 	cli, _, _, err := m.getOrCreateClient(store)
 	if err != nil {
 		return FormatSyncError(err)
 	}
 
 	m.watchMu.Lock()
+	if !m.watchDesired || m.watchPaused || m.watchStore != store || ctx.Err() != nil || store.IsLocked() {
+		m.watchMu.Unlock()
+		return nil
+	}
 	if m.watchCancel != nil && m.watchStore == store {
 		m.watchMu.Unlock()
 		return nil
@@ -113,19 +132,19 @@ func (m *Manager) StartWatchInbox(ctx context.Context, store *vault.Store) error
 		m.watchMu.Lock()
 		if m.watchSeq == mySeq {
 			m.watchCancel = nil
-			m.watchStore = nil
-			m.watchParentCtx = nil
 		}
 		m.watchMu.Unlock()
 	}()
 	return nil
 }
 
-// StopWatchInbox cancels any running WatchInbox background stream.
+// StopWatchInbox cancels any running WatchInbox background stream and clears watchDesired.
 func (m *Manager) StopWatchInbox() {
 	m.watchMu.Lock()
 	cancel := m.watchCancel
 	m.watchSeq++
+	m.watchDesired = false
+	m.watchPaused = false
 	m.watchCancel = nil
 	m.watchStore = nil
 	m.watchParentCtx = nil
@@ -135,20 +154,63 @@ func (m *Manager) StopWatchInbox() {
 	}
 }
 
-func (m *Manager) stopWatchForRelaySwitch(store *vault.Store) (bool, context.Context) {
+// PauseWatchInbox temporarily cancels the active WatchInbox stream while preserving watchDesired.
+func (m *Manager) PauseWatchInbox() {
 	m.watchMu.Lock()
-	wasWatching := m.watchCancel != nil && m.watchStore == store
-	parentCtx := m.watchParentCtx
 	cancel := m.watchCancel
 	m.watchSeq++
+	m.watchPaused = true
 	m.watchCancel = nil
-	m.watchStore = nil
-	m.watchParentCtx = nil
 	m.watchMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	return wasWatching, parentCtx
+}
+
+// ResumeWatchInbox restores WatchInbox if it was desired before suspension.
+func (m *Manager) ResumeWatchInbox() {
+	m.watchMu.Lock()
+	shouldStart := m.watchDesired && m.watchStore != nil && m.watchParentCtx != nil && m.watchCancel == nil
+	m.watchPaused = false
+	store := m.watchStore
+	parentCtx := m.watchParentCtx
+	m.watchMu.Unlock()
+
+	if shouldStart && parentCtx.Err() == nil && !store.IsLocked() {
+		_ = m.StartWatchInbox(parentCtx, store)
+	}
+}
+
+// RestartWatchInboxIfDesired forces a clean WatchInbox restart when desired and active.
+func (m *Manager) RestartWatchInboxIfDesired() {
+	m.watchMu.Lock()
+	cancel := m.watchCancel
+	m.watchSeq++
+	m.watchCancel = nil
+	shouldStart := m.watchDesired && !m.watchPaused && m.watchStore != nil && m.watchParentCtx != nil
+	store := m.watchStore
+	parentCtx := m.watchParentCtx
+	m.watchMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if shouldStart && parentCtx.Err() == nil && !store.IsLocked() {
+		_ = m.StartWatchInbox(parentCtx, store)
+	}
+}
+
+func (m *Manager) pauseWatchForRestart(store *vault.Store) (bool, context.Context) {
+	m.watchMu.Lock()
+	shouldRestart := m.watchDesired && !m.watchPaused && m.watchStore == store
+	parentCtx := m.watchParentCtx
+	cancel := m.watchCancel
+	m.watchSeq++
+	m.watchCancel = nil
+	m.watchMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return shouldRestart, parentCtx
 }
 
 // ApplyInboxItem downloads & verifies part_id=1 via FetchParcel, imports into vault.Store, and ACK-burns the relay item.
