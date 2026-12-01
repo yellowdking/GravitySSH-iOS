@@ -177,6 +177,9 @@ struct SftpSheetView: View {
                 Text(target.isDir ? "将递归删除目录「\(target.name)」及全部内容，确定继续？" : "确定删除「\(target.name)」？")
             }
         }
+        .onDisappear {
+            cleanupExportURL()
+        }
     }
 
     private var breadcrumbAndToolbar: some View {
