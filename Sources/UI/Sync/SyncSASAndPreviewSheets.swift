@@ -237,20 +237,26 @@ struct SyncPreviewSheet: View {
                 Text("覆盖导入将替换本机现有的主机、密钥、快捷命令和预设模板，确定继续？")
             }
         }
+        .interactiveDismissDisabled(isApplying)
     }
 
     private func applyImport(mode: String) {
         guard !isApplying else { return }
         isApplying = true
         Task {
+            var succeeded = false
             if let preview = vm.pendingSyncPreview {
-                await vm.applyPreview(previewId: preview.previewId, mode: mode)
+                succeeded = await vm.applyPreview(previewId: preview.previewId, mode: mode)
             } else if let inboxItem = vm.pendingInboxItemForPreview {
-                await vm.applyInboxItem(itemId: inboxItem.itemId, mode: mode)
-                vm.pendingInboxItemForPreview = nil
+                succeeded = await vm.applyInboxItem(itemId: inboxItem.itemId, mode: mode)
+                if succeeded {
+                    vm.pendingInboxItemForPreview = nil
+                }
             }
             isApplying = false
-            dismiss()
+            if succeeded {
+                dismiss()
+            }
         }
     }
 
