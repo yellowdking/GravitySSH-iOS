@@ -3,7 +3,6 @@ package syncsvc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -189,9 +188,9 @@ func (m *Manager) makeInitiatorSASCallback(sess *flowSession, flowCtx context.Co
 			st.State = "awaiting_sas_input"
 			st.SASAttemptsRemaining = rem
 			if calls > 1 {
-				st.Message = fmt.Sprintf("6 位安全核验码不匹配，请重新输入（剩余 %d 次机会）", rem)
+				st.Message = "安全码不匹配，请重新输入"
 			} else {
-				st.Message = "请输入接收端屏幕上显示的 6 位安全核验码"
+				st.Message = ""
 			}
 			return true
 		})
