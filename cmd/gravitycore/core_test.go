@@ -261,7 +261,21 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 		t.Fatalf("unexpected session:cwd envelope: %+v", batch[1])
 	}
 
-	// 2. deploySSHKey accepts { keyId, serverIds, newPort } and rejects invalid port
+	// 2. deploySSHKey accepts { keyId, serverIds, newPort, clearOldKeys } and renameSSHKey + sequential naming
+	seqKey1 := callRPC[models.SSHKeyMeta](t, eng, "generateSSHKey", `{"name":"","algorithm":"ed25519","passphrase":"","comment":""}`)
+	seqKey2 := callRPC[models.SSHKeyMeta](t, eng, "generateSSHKey", `{"name":"  ","algorithm":"ed25519","passphrase":"","comment":""}`)
+	if seqKey1.Name != "ed25519" || seqKey2.Name != "ed25519-2" {
+		t.Fatalf("expected sequential key names ed25519 / ed25519-2, got %q / %q", seqKey1.Name, seqKey2.Name)
+	}
+	renamedKey := callRPC[models.SSHKeyMeta](t, eng, "renameSSHKey", `{"id":"`+seqKey2.ID+`","name":"  主备密钥\r\n "}`)
+	if renamedKey.Name != "主备密钥" {
+		t.Fatalf("expected renamed key '主备密钥', got %q", renamedKey.Name)
+	}
+	emptyRenameResp := eng.CallJSON("renameSSHKey", `{"id":"`+seqKey2.ID+`","name":" \r\n\u0000 "}`)
+	if !strings.Contains(emptyRenameResp, `"ok":false`) || !strings.Contains(emptyRenameResp, "密钥名称不能为空") {
+		t.Fatalf("expected empty renameSSHKey rejection, got %s", emptyRenameResp)
+	}
+
 	keyMeta := callRPC[models.SSHKeyMeta](t, eng, "generateSSHKey", `{
 		"name":"Deploy-Ed","algorithm":"ed25519","passphrase":"","comment":"ios"
 	}`)
@@ -269,9 +283,17 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 	if !strings.Contains(badPortResp, `"ok":false`) || !strings.Contains(badPortResp, "1-65535") {
 		t.Fatalf("expected invalid newPort error from deploySSHKey, got %s", badPortResp)
 	}
+	clearTrueResp := callRPC[[]models.KeyDeployResult](t, eng, "deploySSHKey", `{"keyId":"`+keyMeta.ID+`","serverIds":["missing-srv"],"newPort":0,"clearOldKeys":true}`)
+	if len(clearTrueResp) != 1 || clearTrueResp[0].OK {
+		t.Fatalf("unexpected deploySSHKey clearOldKeys=true response: %+v", clearTrueResp)
+	}
 
 	// 3. buildSyncPreview must refuse caching plaintext bundles while vault is locked
 	_ = callRPC[bool](t, eng, "lockVault", `{}`)
+	lockedRenameResp := eng.CallJSON("renameSSHKey", `{"id":"`+seqKey2.ID+`","name":"Blocked"}`)
+	if !strings.Contains(lockedRenameResp, `"ok":false`) || !strings.Contains(lockedRenameResp, "保险库已锁定") {
+		t.Fatalf("expected renameSSHKey rejected while vault locked, got %s", lockedRenameResp)
+	}
 	pv := eng.buildSyncPreview(models.SyncBundle{
 		SchemaVersion: 1,
 		Servers:       []models.ServerConfig{{ID: "s1", Host: "10.0.0.1", Password: "secret"}},
