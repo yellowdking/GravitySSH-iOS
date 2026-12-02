@@ -380,6 +380,50 @@ final class GravityCoreBridge: @unchecked Sendable {
             return try ok(true)
         case "listSSHKeys":
             return try ok(stubKeys)
+        case "generateSSHKey":
+            let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
+            let algo = (dict["algorithm"] ?? "ed25519").lowercased()
+            let base = algo.contains("rsa") ? "rsa" : "ed25519"
+            let rawName = (dict["name"] ?? "").filter { $0 != "\0" && $0 != "\r" && $0 != "\n" }.trimmingCharacters(in: .whitespacesAndNewlines)
+            var finalName = String(rawName.prefix(128)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if finalName.isEmpty {
+                let used = Set(stubKeys.map { $0.name.lowercased() })
+                if !used.contains(base) {
+                    finalName = base
+                } else {
+                    var seq = 2
+                    while used.contains("\(base)-\(seq)") { seq += 1 }
+                    finalName = "\(base)-\(seq)"
+                }
+            }
+            let cmt = (dict["comment"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let meta = SSHKeyMeta(
+                id: UUID().uuidString,
+                name: finalName,
+                keyType: base == "rsa" ? "ssh-rsa" : "ssh-ed25519",
+                fingerprint: "SHA256:stub",
+                publicKey: base == "rsa" ? "ssh-rsa AAAAB3NzaStub" : "ssh-ed25519 AAAAC3NzaStub",
+                hasPassphrase: !(dict["passphrase"] ?? "").isEmpty,
+                comment: cmt
+            )
+            stubKeys.append(meta)
+            return try ok(meta)
+        case "renameSSHKey":
+            let req = try JSONDecoder().decode(RenameKeyPayload.self, from: pData)
+            let cleaned = req.name.filter { $0 != "\0" && $0 != "\r" && $0 != "\n" }.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalName = String(cleaned.prefix(128)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if finalName.isEmpty {
+                return "{\"ok\":false,\"error\":\"密钥名称不能为空\"}"
+            }
+            guard let idx = stubKeys.firstIndex(where: { $0.id == req.id }) else {
+                return "{\"ok\":false,\"error\":\"SSH 密钥不存在\"}"
+            }
+            stubKeys[idx].name = finalName
+            return try ok(stubKeys[idx])
+        case "deleteSSHKey":
+            let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
+            stubKeys.removeAll { $0.id == dict["id"] }
+            return try ok(true)
         case "deploySSHKey":
             let req = try JSONDecoder().decode(DeployKeyPayload.self, from: pData)
             if req.newPort != 0 && !(1...65535).contains(req.newPort) {
