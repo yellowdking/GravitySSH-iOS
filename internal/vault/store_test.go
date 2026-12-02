@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yellowdking/GravitySSH-iOS/internal/models"
@@ -321,6 +322,132 @@ func TestMarkServerConnectedAndShortcutUseCoalesceAndBindKey(t *testing.T) {
 	}
 	if gotUse != 2 {
 		t.Fatalf("expected UseCount=2 persisted, got %d", gotUse)
+	}
+}
+
+func TestSSHKeySequentialNamingRenameRollbackAndSyncMerge(t *testing.T) {
+	fp := &failingProtector{}
+	vaultPath := filepath.Join(t.TempDir(), "vault.gsv")
+	store, err := Open(vaultPath, fp)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer store.Close()
+
+	// 1. Sequential default naming for GenerateSSHKey & ImportSSHKey (zero "GravitySSH-" prefix)
+	k1, err := store.GenerateSSHKey("", "ed25519", "", "")
+	if err != nil {
+		t.Fatalf("GenerateSSHKey #1 failed: %v", err)
+	}
+	if k1.Name != "ed25519" || k1.Comment != "" {
+		t.Fatalf("expected clean sequential name 'ed25519' and empty comment, got name=%q comment=%q", k1.Name, k1.Comment)
+	}
+
+	pem2, _, err := sshkey.GenerateKeyPair("ed25519", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := store.ImportSSHKey("  \r\n\x00  ", pem2, "", "")
+	if err != nil {
+		t.Fatalf("ImportSSHKey #2 failed: %v", err)
+	}
+	if k2.Name != "ed25519-2" {
+		t.Fatalf("expected sequential fallback 'ed25519-2' on blank import, got %q", k2.Name)
+	}
+
+	k3, err := store.GenerateSSHKey("", "ed25519", "", "")
+	if err != nil || k3.Name != "ed25519-3" {
+		t.Fatalf("expected 'ed25519-3', got %+v (err=%v)", k3, err)
+	}
+
+	r1, err := store.GenerateSSHKey("", "rsa2048", "", "")
+	if err != nil || r1.Name != "rsa" {
+		t.Fatalf("expected 'rsa', got %+v (err=%v)", r1, err)
+	}
+	r2, err := store.GenerateSSHKey("", "rsa2048", "", "")
+	if err != nil || r2.Name != "rsa-2" {
+		t.Fatalf("expected 'rsa-2', got %+v (err=%v)", r2, err)
+	}
+
+	// Bind k2 to a server so UsageCount is 1
+	if _, err := store.SaveServer(models.ServerSaveRequest{
+		Name: "VPS-2", Host: "10.0.0.2", Username: "root", AuthType: models.AuthKey, SSHKeyID: k2.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. RenameSSHKey validation (control chars, empty, 128-rune cap, missing ID)
+	if _, err := store.RenameSSHKey(k2.ID, " \r\n\x00\t "); err == nil || !strings.Contains(err.Error(), "密钥名称不能为空") {
+		t.Fatalf("expected empty/control-char rename rejection, got %v", err)
+	}
+	if _, err := store.RenameSSHKey("missing-id", "Valid"); err == nil {
+		t.Fatal("expected missing key ID error")
+	}
+
+	longName := strings.Repeat("密", 150)
+	renamedLong, err := store.RenameSSHKey(k2.ID, "  \x00"+longName+"\r\n ")
+	if err != nil {
+		t.Fatalf("RenameSSHKey 128-rune cap failed: %v", err)
+	}
+	if len([]rune(renamedLong.Name)) != 128 || renamedLong.UsageCount != 1 {
+		t.Fatalf("expected 128 runes and UsageCount=1, got runes=%d usage=%d", len([]rune(renamedLong.Name)), renamedLong.UsageCount)
+	}
+
+	renamed, err := store.RenameSSHKey(k2.ID, "香港主力节点")
+	if err != nil || renamed.Name != "香港主力节点" {
+		t.Fatalf("RenameSSHKey failed: %+v err=%v", renamed, err)
+	}
+
+	// 3. Rollback on saveLocked() failure
+	fp.failProtect = true
+	if _, err := store.RenameSSHKey(k2.ID, "ShouldRollback"); err == nil {
+		t.Fatal("expected RenameSSHKey error when saveLocked fails")
+	}
+	fp.failProtect = false
+	recAfterRb, err := store.GetSSHKeyInternal(k2.ID)
+	if err != nil || recAfterRb.Name != "香港主力节点" {
+		t.Fatalf("expected RAM rollback to '香港主力节点', got %+v err=%v", recAfterRb, err)
+	}
+
+	// 4. Reject RenameSSHKey while vault is locked
+	if err := store.LockBiometric(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RenameSSHKey(k2.ID, "WhileLocked"); err == nil {
+		t.Fatal("expected RenameSSHKey error while vault locked")
+	}
+	if err := store.Unlock(""); err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. Sync merge updates Name and increments sum.KeysUpdated
+	peerStore, err := Open(filepath.Join(t.TempDir(), "peer.gsv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peerStore.Close()
+	if _, err := peerStore.ImportSSHKey("id_ed25519_vps2", pem2, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := store.ExportSyncBundle("Device-A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := peerStore.ImportSyncBundle(bundle, "merge")
+	if err != nil {
+		t.Fatalf("ImportSyncBundle merge failed: %v", err)
+	}
+	if sum.KeysUpdated != 1 {
+		t.Fatalf("expected KeysUpdated=1 when key Name changed via sync, got %+v", sum)
+	}
+	foundUpdated := false
+	for _, pk := range peerStore.ListSSHKeys() {
+		if pk.Fingerprint == k2.Fingerprint && pk.Name == "香港主力节点" {
+			foundUpdated = true
+		}
+	}
+	if !foundUpdated {
+		t.Fatalf("expected peer vault key name updated to '香港主力节点', got %+v", peerStore.ListSSHKeys())
 	}
 }
 
