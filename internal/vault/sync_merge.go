@@ -74,7 +74,7 @@ func parseStrictPublicKey(rawPub, comment string) (keyType, fingerprint, cleanPu
 func sanitizeIncomingSSHKey(raw models.SSHKeyRecord) (models.SSHKeyRecord, bool, bool) {
 	k := raw
 	k.ID = strings.TrimSpace(k.ID)
-	k.Name = strings.TrimSpace(k.Name)
+	k.Name = sanitizeSSHKeyName(k.Name)
 	k.KeyType = strings.TrimSpace(k.KeyType)
 	k.Fingerprint = strings.TrimSpace(k.Fingerprint)
 	k.PublicKey = strings.TrimSpace(k.PublicKey)
