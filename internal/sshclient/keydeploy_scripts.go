@@ -2,6 +2,95 @@ package sshclient
 
 import "strings"
 
+const sshClearOldKeysScript = `umask 077
+tok="$1"
+pub="$2"
+[ -n "$tok" ] && [ -n "$pub" ] || exit 1
+h=$(cd ~ && pwd -P 2>/dev/null || printf '%s' "$HOME")
+[ -n "$h" ] && [ "$h" != "/" ] && chmod go-w -- "$h" 2>/dev/null || true
+d=~/.ssh
+ak="$d/authorized_keys"
+ak2="$d/authorized_keys2"
+bak="$d/.authorized_keys.gssh.bak.$tok"
+bak2="$d/.authorized_keys2.gssh.bak.$tok"
+mkdir -p -- "$d" && chmod 700 -- "$d" || exit 1
+lockdir=""
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$d/.authorized_keys.gssh.lock"
+  i=0
+  while ! flock -n 9 2>/dev/null; do
+    [ "$i" -ge 100 ] && { echo "无法获取写锁" >&2; exit 1; }
+    if sleep 0.1 2>/dev/null; then i=$((i + 1)); else i=$((i + 10)); fi
+  done
+else
+  lockdir="$d/.authorized_keys.gssh.lockdir"
+  i=0
+  while ! mkdir -- "$lockdir" 2>/dev/null; do
+    [ "$i" -ge 100 ] && { echo "无法获取写锁" >&2; exit 1; }
+    if sleep 0.1 2>/dev/null; then i=$((i + 1)); else i=$((i + 10)); fi
+  done
+fi
+tmp="$d/.authorized_keys.gssh.prune.$$"
+trap 'rm -f -- "$tmp"; [ -n "$lockdir" ] && rmdir -- "$lockdir" 2>/dev/null || true' EXIT INT TERM HUP
+rm -f -- "$bak" "$bak2" 2>/dev/null || true
+if [ -f "$ak" ]; then
+  (cp -p -- "$ak" "$bak" || cp -- "$ak" "$bak") && chmod 600 -- "$bak" || exit 1
+fi
+if [ -e "$ak2" ] || [ -L "$ak2" ]; then
+  mv -f -- "$ak2" "$bak2" || { rm -f -- "$bak" 2>/dev/null || true; exit 1; }
+fi
+if ! { printf '%s\n' "$pub" > "$tmp" && chmod 600 -- "$tmp" && mv -f -- "$tmp" "$ak"; }; then
+  [ -f "$bak" ] && mv -f -- "$bak" "$ak" 2>/dev/null || true
+  if [ -e "$bak2" ] || [ -L "$bak2" ]; then mv -f -- "$bak2" "$ak2" 2>/dev/null || true; fi
+  command -v restorecon >/dev/null 2>&1 && restorecon -Rv -- "$d" >/dev/null 2>&1 || true
+  exit 1
+fi
+command -v restorecon >/dev/null 2>&1 && restorecon -Rv -- "$d" >/dev/null 2>&1 || true`
+
+const sshRestoreOldKeysScript = `umask 077
+# gssh-restore-old-keys
+tok="$1"
+[ -n "$tok" ] || exit 1
+d=~/.ssh
+[ -d "$d" ] || exit 0
+ak="$d/authorized_keys"
+ak2="$d/authorized_keys2"
+bak="$d/.authorized_keys.gssh.bak.$tok"
+bak2="$d/.authorized_keys2.gssh.bak.$tok"
+lockdir=""
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$d/.authorized_keys.gssh.lock"
+  i=0
+  while ! flock -n 9 2>/dev/null; do
+    [ "$i" -ge 100 ] && break
+    if sleep 0.1 2>/dev/null; then i=$((i + 1)); else i=$((i + 10)); fi
+  done
+else
+  lockdir="$d/.authorized_keys.gssh.lockdir"
+  i=0
+  while ! mkdir -- "$lockdir" 2>/dev/null; do
+    [ "$i" -ge 100 ] && break
+    if sleep 0.1 2>/dev/null; then i=$((i + 1)); else i=$((i + 10)); fi
+  done
+fi
+trap '[ -n "$lockdir" ] && rmdir -- "$lockdir" 2>/dev/null || true' EXIT INT TERM HUP
+rc=0
+if [ -f "$bak" ]; then
+  chmod 600 -- "$bak" 2>/dev/null || true
+  mv -f -- "$bak" "$ak" || cp -f -- "$bak" "$ak" || rc=1
+  chmod 600 -- "$ak" 2>/dev/null || true
+  [ "$rc" -eq 0 ] && rm -f -- "$bak" 2>/dev/null || true
+fi
+if [ -e "$bak2" ] || [ -L "$bak2" ]; then
+  mv -f -- "$bak2" "$ak2" || cp -f -- "$bak2" "$ak2" || rc=1
+fi
+command -v restorecon >/dev/null 2>&1 && restorecon -Rv -- "$d" >/dev/null 2>&1 || true
+exit "$rc"`
+
+const sshCleanupOldKeysBackupScript = `exec </dev/null
+d=~/.ssh
+rm -f -- "$d/.authorized_keys.gssh.bak.$1" "$d/.authorized_keys2.gssh.bak.$1" 2>/dev/null || true`
+
 const sshHardeningCleanupScript = `exec </dev/null
 rm -rf -- "/etc/ssh/.gravityssh-bak.$1" 2>/dev/null || true`
 
