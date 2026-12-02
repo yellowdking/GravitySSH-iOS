@@ -196,7 +196,7 @@ func TestDeploySSHKeyToServersSeparateExecTimeoutClosesConn(t *testing.T) {
 
 	m := NewManager(store, nil)
 	start := time.Now()
-	results, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srvView.ID}, 0)
+	results, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srvView.ID}, 0, false)
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("DeploySSHKeyToServers returned top-level error: %v", err)
@@ -219,19 +219,30 @@ func TestDeploySSHKeyToServersSeparateExecTimeoutClosesConn(t *testing.T) {
 }
 
 type mockHardeningHost struct {
-	t               *testing.T
-	hostSigner      ssh.Signer
-	mu              sync.Mutex
-	installedPubKey ssh.PublicKey
-	allowKeyAuth    bool
-	allowPassAuth   bool
-	hardenApplied   bool
-	rollbackCalled  bool
-	cleanupCalled   bool
-	lastSudoStdin   string
-	lnOld           net.Listener
-	lnNew           net.Listener
-	openNewPort     bool
+	t                 *testing.T
+	hostSigner        ssh.Signer
+	mu                sync.Mutex
+	installedPubKey   ssh.PublicKey
+	authorizedKeys    []ssh.PublicKey
+	authorizedKeys2   []ssh.PublicKey
+	bakKeys           []ssh.PublicKey
+	bakKeys2          []ssh.PublicKey
+	hasBak            bool
+	hasBak2           bool
+	allowKeyAuth      bool
+	allowPassAuth     bool
+	failHardening     bool
+	failClearOldKeys  bool
+	hardenApplied     bool
+	clearOldCalled    bool
+	restoreOldCalled  bool
+	cleanupOldCalled  bool
+	rollbackCalled    bool
+	cleanupCalled     bool
+	lastSudoStdin     string
+	lnOld             net.Listener
+	lnNew             net.Listener
+	openNewPort       bool
 }
 
 func newMockHardeningHost(t *testing.T, allowKeyOnProbe1, openNewPortOnApply bool) *mockHardeningHost {
@@ -275,7 +286,24 @@ func (mh *mockHardeningHost) serverCfg() *ssh.ServerConfig {
 		},
 		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			mh.mu.Lock()
-			ok := mh.allowKeyAuth && mh.installedPubKey != nil && c.User() == "ubuntu" && bytes.Equal(key.Marshal(), mh.installedPubKey.Marshal())
+			ok := false
+			if mh.allowKeyAuth && c.User() == "ubuntu" {
+				raw := key.Marshal()
+				for _, ak := range mh.authorizedKeys {
+					if bytes.Equal(raw, ak.Marshal()) {
+						ok = true
+						break
+					}
+				}
+				if !ok {
+					for _, ak2 := range mh.authorizedKeys2 {
+						if bytes.Equal(raw, ak2.Marshal()) {
+							ok = true
+							break
+						}
+					}
+				}
+			}
 			mh.mu.Unlock()
 			if ok {
 				return nil, nil
@@ -339,6 +367,56 @@ func (mh *mockHardeningHost) handleExec(cmd string, ch ssh.Channel) uint32 {
 	if cmd == "true" {
 		return 0
 	}
+	if strings.Contains(cmd, ".authorized_keys.gssh.prune.") {
+		mh.mu.Lock()
+		defer mh.mu.Unlock()
+		mh.clearOldCalled = true
+		mh.bakKeys = append([]ssh.PublicKey(nil), mh.authorizedKeys...)
+		mh.hasBak = true
+		if len(mh.authorizedKeys2) > 0 {
+			mh.bakKeys2 = append([]ssh.PublicKey(nil), mh.authorizedKeys2...)
+			mh.authorizedKeys2 = nil
+			mh.hasBak2 = true
+		}
+		if mh.failClearOldKeys {
+			return 1
+		}
+		idx := strings.LastIndex(cmd, "'ssh-")
+		if idx >= 0 {
+			rawKey := strings.Trim(cmd[idx:], "'")
+			if pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(rawKey)); err == nil {
+				mh.installedPubKey = pk
+				mh.authorizedKeys = []ssh.PublicKey{pk}
+			}
+		}
+		return 0
+	}
+	if strings.Contains(cmd, "# gssh-restore-old-keys") {
+		mh.mu.Lock()
+		defer mh.mu.Unlock()
+		mh.restoreOldCalled = true
+		if mh.hasBak {
+			mh.authorizedKeys = append([]ssh.PublicKey(nil), mh.bakKeys...)
+			mh.bakKeys = nil
+			mh.hasBak = false
+		}
+		if mh.hasBak2 {
+			mh.authorizedKeys2 = append([]ssh.PublicKey(nil), mh.bakKeys2...)
+			mh.bakKeys2 = nil
+			mh.hasBak2 = false
+		}
+		return 0
+	}
+	if strings.Contains(cmd, ".authorized_keys2.gssh.bak.$1") && strings.Contains(cmd, "rm -f --") {
+		mh.mu.Lock()
+		mh.cleanupOldCalled = true
+		mh.bakKeys = nil
+		mh.bakKeys2 = nil
+		mh.hasBak = false
+		mh.hasBak2 = false
+		mh.mu.Unlock()
+		return 0
+	}
 	if strings.Contains(cmd, "authorized_keys") {
 		idx := strings.LastIndex(cmd, "'ssh-")
 		if idx >= 0 {
@@ -346,6 +424,7 @@ func (mh *mockHardeningHost) handleExec(cmd string, ch ssh.Channel) uint32 {
 			if pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(rawKey)); err == nil {
 				mh.mu.Lock()
 				mh.installedPubKey = pk
+				mh.authorizedKeys = append(mh.authorizedKeys, pk)
 				mh.mu.Unlock()
 			}
 		}
@@ -359,6 +438,9 @@ func (mh *mockHardeningHost) handleExec(cmd string, ch ssh.Channel) uint32 {
 	}
 	switch {
 	case strings.Contains(cmd, "BEGIN GravitySSH Hardening"):
+		if mh.failHardening {
+			return 45
+		}
 		mh.hardenApplied = true
 		mh.allowPassAuth = false
 		if mh.openNewPort && mh.lnNew != nil {
@@ -398,7 +480,7 @@ func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing
 	m.SetKnownHostsPath(khPath)
 
 	// Invalid port validation.
-	if _, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{"x"}, 70000); err == nil {
+	if _, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{"x"}, 70000, false); err == nil {
 		t.Fatal("expected invalid port 70000 to be rejected")
 	}
 
@@ -412,7 +494,7 @@ func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	res1, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv1.ID}, 0)
+	res1, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv1.ID}, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +530,7 @@ func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	res2, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv2.ID, " " + srv2.ID + " "}, newPort2)
+	res2, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv2.ID, " " + srv2.ID + " "}, newPort2, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +577,7 @@ func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	res3, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv3.ID}, blockedPort)
+	res3, err := m.DeploySSHKeyToServers(context.Background(), keyMeta.ID, []string{srv3.ID}, blockedPort, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,5 +593,186 @@ func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing
 	gotSrv3, _ := store.GetServerInternal(srv3.ID)
 	if gotSrv3.Port != oldAddr3.Port || gotSrv3.Password != "sudo-pw-777" || gotSrv3.AuthType != models.AuthPassword {
 		t.Fatalf("expected Vault server unchanged after Step E rollback, got %+v", gotSrv3)
+	}
+}
+
+func TestDeploySSHKeyClearOldKeysPruningAndZeroLockoutRollback(t *testing.T) {
+	khPath := useTempKnownHosts(t)
+
+	prevPostProbe := keyDeployPostProbeDialTimeout
+	keyDeployPostProbeDialTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { keyDeployPostProbeDialTimeout = prevPostProbe })
+
+	store, err := vault.Open(filepath.Join(t.TempDir(), "vault.gsv"), testNoopProtector{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	oldKeyMeta, err := store.GenerateSSHKey("old-key", "ed25519", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(oldKeyMeta.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyKey2Meta, err := store.GenerateSSHKey("legacy-ak2", "ed25519", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPub2, _, _, _, err := ssh.ParseAuthorizedKey([]byte(legacyKey2Meta.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKeyMeta, err := store.GenerateSSHKey("", "ed25519", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify script commands include flock, backups for authorized_keys & authorized_keys2, chmod 600, restorecon
+	pruneCmd := buildClearOldKeysCommand("abcd1234ef567890", strings.TrimSpace(newKeyMeta.PublicKey))
+	for _, needle := range []string{"flock -n 9", ".authorized_keys.gssh.bak.$tok", ".authorized_keys2.gssh.bak.$tok", "chmod 600", "restorecon"} {
+		if !strings.Contains(pruneCmd, needle) {
+			t.Fatalf("expected pruneCmd to contain %q, got:\n%s", needle, pruneCmd)
+		}
+	}
+
+	m := NewManager(store, nil)
+	m.SetKnownHostsPath(khPath)
+
+	// Case 1: Step B probe fails with clearOldKeys=true -> old keys in authorized_keys & authorized_keys2 MUST stay untouched!
+	mhStepB := newMockHardeningHost(t, false, false)
+	mhStepB.authorizedKeys = []ssh.PublicKey{oldPub}
+	mhStepB.authorizedKeys2 = []ssh.PublicKey{legacyPub2}
+	addrB := mhStepB.lnOld.Addr().(*net.TCPAddr)
+	srvB, _ := store.SaveServer(models.ServerSaveRequest{
+		Name: "ClearStepBAbort", Host: addrB.IP.String(), Port: addrB.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
+	})
+	resB, err := m.DeploySSHKeyToServers(context.Background(), newKeyMeta.ID, []string{srvB.ID}, 0, true)
+	if err != nil || len(resB) != 1 || resB[0].OK {
+		t.Fatalf("expected Step B failure, got %+v err=%v", resB, err)
+	}
+	mhStepB.mu.Lock()
+	if mhStepB.clearOldCalled || len(mhStepB.authorizedKeys2) != 1 {
+		t.Fatalf("Step D2 must NOT run when Step B fails: clearOldCalled=%v ak2=%d", mhStepB.clearOldCalled, len(mhStepB.authorizedKeys2))
+	}
+	mhStepB.mu.Unlock()
+
+	// Case 2: Step C/D fails with clearOldKeys=true -> old keys remain untouched!
+	mhStepD := newMockHardeningHost(t, true, false)
+	mhStepD.failHardening = true
+	mhStepD.authorizedKeys = []ssh.PublicKey{oldPub}
+	mhStepD.authorizedKeys2 = []ssh.PublicKey{legacyPub2}
+	addrD := mhStepD.lnOld.Addr().(*net.TCPAddr)
+	srvD, _ := store.SaveServer(models.ServerSaveRequest{
+		Name: "ClearStepDAbort", Host: addrD.IP.String(), Port: addrD.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
+	})
+	resD, err := m.DeploySSHKeyToServers(context.Background(), newKeyMeta.ID, []string{srvD.ID}, 0, true)
+	if err != nil || len(resD) != 1 || resD[0].OK {
+		t.Fatalf("expected Step D failure, got %+v err=%v", resD, err)
+	}
+	mhStepD.mu.Lock()
+	if mhStepD.clearOldCalled || len(mhStepD.authorizedKeys2) != 1 {
+		t.Fatalf("Step D2 must NOT run when Step C/D fails: clearOldCalled=%v ak2=%d", mhStepD.clearOldCalled, len(mhStepD.authorizedKeys2))
+	}
+	mhStepD.mu.Unlock()
+
+	// Case 3: Step D2 fails -> restores authorized_keys & authorized_keys2 backups AND runs sshHardeningRollbackScript!
+	mhStepD2 := newMockHardeningHost(t, true, false)
+	mhStepD2.failClearOldKeys = true
+	mhStepD2.authorizedKeys = []ssh.PublicKey{oldPub}
+	mhStepD2.authorizedKeys2 = []ssh.PublicKey{legacyPub2}
+	addrD2 := mhStepD2.lnOld.Addr().(*net.TCPAddr)
+	srvD2, _ := store.SaveServer(models.ServerSaveRequest{
+		Name: "ClearStepD2Rollback", Host: addrD2.IP.String(), Port: addrD2.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
+	})
+	resD2, err := m.DeploySSHKeyToServers(context.Background(), newKeyMeta.ID, []string{srvD2.ID}, 0, true)
+	if err != nil || len(resD2) != 1 || resD2[0].OK || resD2[0].Message != "清理原有密钥失败，已回滚" {
+		t.Fatalf("expected Step D2 rollback message '清理原有密钥失败，已回滚', got %+v err=%v", resD2, err)
+	}
+	mhStepD2.mu.Lock()
+	if !mhStepD2.restoreOldCalled || !mhStepD2.rollbackCalled || !mhStepD2.allowPassAuth || len(mhStepD2.authorizedKeys2) != 1 {
+		t.Fatalf("Step D2 rollback incomplete: restoreOld=%v rb=%v pass=%v ak2=%d", mhStepD2.restoreOldCalled, mhStepD2.rollbackCalled, mhStepD2.allowPassAuth, len(mhStepD2.authorizedKeys2))
+	}
+	mhStepD2.mu.Unlock()
+
+	// Case 4: Step E fails on blocked port with clearOldKeys=true -> restores BOTH authorized_keys (+ authorized_keys2) AND sshd!
+	mhStepE := newMockHardeningHost(t, true, false)
+	mhStepE.authorizedKeys = []ssh.PublicKey{oldPub}
+	mhStepE.authorizedKeys2 = []ssh.PublicKey{legacyPub2}
+	closedLn, _ := net.Listen("tcp", "127.0.0.1:0")
+	blockedPort := closedLn.Addr().(*net.TCPAddr).Port
+	_ = closedLn.Close()
+	addrE := mhStepE.lnOld.Addr().(*net.TCPAddr)
+	srvE, _ := store.SaveServer(models.ServerSaveRequest{
+		Name: "ClearStepERollback", Host: addrE.IP.String(), Port: addrE.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
+	})
+	resE, err := m.DeploySSHKeyToServers(context.Background(), newKeyMeta.ID, []string{srvE.ID}, blockedPort, true)
+	if err != nil || len(resE) != 1 || resE[0].OK {
+		t.Fatalf("expected Step E failure, got %+v err=%v", resE, err)
+	}
+	mhStepE.mu.Lock()
+	hasOldRestored := false
+	for _, ak := range mhStepE.authorizedKeys {
+		if bytes.Equal(ak.Marshal(), oldPub.Marshal()) {
+			hasOldRestored = true
+		}
+	}
+	if !mhStepE.clearOldCalled || !mhStepE.restoreOldCalled || !mhStepE.rollbackCalled || !hasOldRestored || len(mhStepE.authorizedKeys2) != 1 {
+		t.Fatalf("CRITICAL: Step E failure did not restore old keys + authorized_keys2 + sshd: clear=%v restore=%v rb=%v oldRestored=%v ak2=%d",
+			mhStepE.clearOldCalled, mhStepE.restoreOldCalled, mhStepE.rollbackCalled, hasOldRestored, len(mhStepE.authorizedKeys2))
+	}
+	mhStepE.mu.Unlock()
+
+	// Case 5: Full success with clearOldKeys=true (default port & custom port) -> prunes old keys + authorized_keys2 & cleans backups!
+	mhOK := newMockHardeningHost(t, true, true)
+	mhOK.authorizedKeys = []ssh.PublicKey{oldPub}
+	mhOK.authorizedKeys2 = []ssh.PublicKey{legacyPub2}
+	lnNewOK, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lnNewOK.Close()
+	mhOK.lnNew = lnNewOK
+	addrOK := mhOK.lnOld.Addr().(*net.TCPAddr)
+	newPortOK := lnNewOK.Addr().(*net.TCPAddr).Port
+
+	srvOK, _ := store.SaveServer(models.ServerSaveRequest{
+		Name: "ClearSuccess", Host: addrOK.IP.String(), Port: addrOK.Port,
+		Username: "ubuntu", AuthType: models.AuthPassword, Password: "sudo-pw-777", TimeoutSeconds: 3,
+	})
+	resOK, err := m.DeploySSHKeyToServers(context.Background(), newKeyMeta.ID, []string{srvOK.ID}, newPortOK, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOKMsg := fmt.Sprintf("已部署 · 端口 %d · 已清除旧密钥", newPortOK)
+	if len(resOK) != 1 || !resOK[0].OK || resOK[0].Message != wantOKMsg {
+		t.Fatalf("expected %q, got %+v", wantOKMsg, resOK)
+	}
+	if gotDefaultMsg := formatKeyDeploySuccessMessage(0, 22, true); gotDefaultMsg != "已部署 · 已清除旧密钥" {
+		t.Fatalf("unexpected default-port clearOldKeys message: %q", gotDefaultMsg)
+	}
+	mhOK.mu.Lock()
+	if !mhOK.clearOldCalled || !mhOK.cleanupOldCalled || !mhOK.cleanupCalled || len(mhOK.authorizedKeys) != 1 || len(mhOK.authorizedKeys2) != 0 || mhOK.hasBak || mhOK.hasBak2 {
+		t.Fatalf("expected only 1 authorized key and 0 backups after clearOldKeys deploy, got ak=%d ak2=%d hasBak=%v hasBak2=%v cleanupOld=%v",
+			len(mhOK.authorizedKeys), len(mhOK.authorizedKeys2), mhOK.hasBak, mhOK.hasBak2, mhOK.cleanupOldCalled)
+	}
+	mhOK.mu.Unlock()
+
+	// Verify old key can no longer authenticate while new key succeeds!
+	if err := m.probeKeyAuthOnce(context.Background(), &models.ServerConfig{
+		Host: addrOK.IP.String(), Port: newPortOK, Username: "ubuntu",
+	}, oldKeyMeta.ID, newPortOK, mhOK.hostSigner.PublicKey(), 2*time.Second); err == nil {
+		t.Fatal("CRITICAL: pruned old key was still accepted by target server!")
+	}
+	if err := m.probeKeyAuthOnce(context.Background(), &models.ServerConfig{
+		Host: addrOK.IP.String(), Port: newPortOK, Username: "ubuntu",
+	}, newKeyMeta.ID, newPortOK, mhOK.hostSigner.PublicKey(), 2*time.Second); err != nil {
+		t.Fatalf("expected newly deployed key to authenticate cleanly, got: %v", err)
 	}
 }
