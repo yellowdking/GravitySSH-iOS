@@ -93,11 +93,37 @@ command -v restorecon >/dev/null 2>&1 && restorecon -Rv -- "$d" >/dev/null 2>&1 
 	return fmt.Sprintf("env LC_ALL=C sh -c %s _ %s", shellQuote(script), shellQuote(cleanPubKey))
 }
 
+func buildClearOldKeysCommand(token, cleanPubKey string) string {
+	return fmt.Sprintf("env LC_ALL=C sh -c %s _ %s %s", shellQuote(sshClearOldKeysScript), shellQuote(token), shellQuote(cleanPubKey))
+}
+
+func buildRestoreOldKeysCommand(token string) string {
+	return fmt.Sprintf("env LC_ALL=C sh -c %s _ %s", shellQuote(sshRestoreOldKeysScript), shellQuote(token))
+}
+
+func buildCleanupOldKeysBackupCommand(token string) string {
+	return fmt.Sprintf("env LC_ALL=C sh -c %s _ %s", shellQuote(sshCleanupOldKeysBackupScript), shellQuote(token))
+}
+
+func formatKeyDeploySuccessMessage(newPort, finalPort int, clearOldKeys bool) string {
+	switch {
+	case newPort > 0 && clearOldKeys:
+		return fmt.Sprintf("已部署 · 端口 %d · 已清除旧密钥", finalPort)
+	case newPort > 0:
+		return fmt.Sprintf("已部署 · 端口 %d", finalPort)
+	case clearOldKeys:
+		return "已部署 · 已清除旧密钥"
+	default:
+		return "已部署"
+	}
+}
+
 func (m *Manager) DeploySSHKeyToServers(
 	ctx context.Context,
 	keyID string,
 	serverIDs []string,
 	newPort int,
+	clearOldKeys bool,
 ) ([]models.KeyDeployResult, error) {
 	if newPort != 0 && (newPort < 1 || newPort > 65535) {
 		return nil, errors.New("端口无效 (1-65535)")
@@ -177,7 +203,7 @@ func (m *Manager) DeploySSHKeyToServers(
 				}
 				return
 			}
-			results[idx] = m.deployKeyToOneServer(ctx, srv, keyID, pubKey, newPort)
+			results[idx] = m.deployKeyToOneServer(ctx, srv, keyID, pubKey, newPort, clearOldKeys)
 		}(i, sid)
 	}
 	wg.Wait()
@@ -189,6 +215,7 @@ func (m *Manager) deployKeyToOneServer(
 	srv *models.ServerConfig,
 	keyID, pubKey string,
 	newPort int,
+	clearOldKeys bool,
 ) models.KeyDeployResult {
 	res := models.KeyDeployResult{
 		ServerID:   srv.ID,
@@ -245,17 +272,43 @@ func (m *Manager) deployKeyToOneServer(
 		return res
 	}
 
+	// Step D2: Optionally back up and prune ~/.ssh/authorized_keys (+ authorized_keys2) to only pubKey.
+	if clearOldKeys {
+		if _, pruneErr := runSSHExec(ctx, dialRes.Client, buildClearOldKeysCommand(token, pubKey), keyDeployExecTimeout, true); pruneErr != nil {
+			rbCtx, cancelRb := context.WithTimeout(context.Background(), keyDeployRollbackTimeout)
+			akRbOut, akRbErr := runSSHExec(rbCtx, dialRes.Client, buildRestoreOldKeysCommand(token), keyDeployRollbackTimeout, true)
+			rbOut, rbErr := execRootScript(rbCtx, dialRes.Client, sshHardeningRollbackScript, token, newPort, oldPort, srv, keyDeployRollbackTimeout)
+			cancelRb()
+			if rbErr == nil && akRbErr != nil {
+				rbOut, rbErr = akRbOut, akRbErr
+			}
+			res.Message = formatClearOldKeysRollbackMessage(rbOut, rbErr)
+			return res
+		}
+	}
+
 	// Step E: Post-hardening live probe against host:finalPort; rollback on failure.
 	if err := m.probePostHardening(ctx, srv, keyID, finalPort, dialRes.PeerHostKey); err != nil {
 		rbCtx, cancelRb := context.WithTimeout(context.Background(), keyDeployRollbackTimeout)
+		var akRbOut []byte
+		var akRbErr error
+		if clearOldKeys {
+			akRbOut, akRbErr = runSSHExec(rbCtx, dialRes.Client, buildRestoreOldKeysCommand(token), keyDeployRollbackTimeout, true)
+		}
 		rbOut, rbErr := execRootScript(rbCtx, dialRes.Client, sshHardeningRollbackScript, token, newPort, oldPort, srv, keyDeployRollbackTimeout)
 		cancelRb()
+		if rbErr == nil && akRbErr != nil {
+			rbOut, rbErr = akRbOut, akRbErr
+		}
 		res.Message = formatPostProbeRollbackMessage(newPort, oldPort, rbOut, rbErr)
 		return res
 	}
 
 	// Best-effort backup cleanup over conn1 before closing.
 	cleanCtx, cancelClean := context.WithTimeout(context.Background(), 10*time.Second)
+	if clearOldKeys {
+		_, _ = runSSHExec(cleanCtx, dialRes.Client, buildCleanupOldKeysBackupCommand(token), 10*time.Second, true)
+	}
 	_, _ = execRootScript(cleanCtx, dialRes.Client, sshHardeningCleanupScript, token, newPort, oldPort, srv, 10*time.Second)
 	cancelClean()
 	dialRes.Close()
@@ -269,10 +322,6 @@ func (m *Manager) deployKeyToOneServer(
 		return res
 	}
 	res.OK = true
-	if newPort > 0 {
-		res.Message = fmt.Sprintf("已部署 · 端口 %d", finalPort)
-	} else {
-		res.Message = "已部署"
-	}
+	res.Message = formatKeyDeploySuccessMessage(newPort, finalPort, clearOldKeys)
 	return res
 }
