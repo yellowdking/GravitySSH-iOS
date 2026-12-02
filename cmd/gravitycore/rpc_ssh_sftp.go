@@ -107,6 +107,21 @@ func (e *coreEngine) dispatchSSHSFTPRPC(method, payloadJSON string) (any, bool, 
 		meta, err := store.ImportSSHKey(req.Name, req.PEMContent, req.Passphrase, req.Comment)
 		return meta, true, err
 
+	case "renameSSHKey":
+		var req struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, _, err := e.unlockedDeps()
+		if err != nil {
+			return nil, true, err
+		}
+		meta, err := store.RenameSSHKey(req.ID, req.Name)
+		return meta, true, err
+
 	case "deleteSSHKey":
 		var req struct {
 			ID string `json:"id"`
@@ -125,9 +140,10 @@ func (e *coreEngine) dispatchSSHSFTPRPC(method, payloadJSON string) (any, bool, 
 
 	case "deploySSHKey":
 		var req struct {
-			KeyID     string   `json:"keyId"`
-			ServerIDs []string `json:"serverIds"`
-			NewPort   int      `json:"newPort"`
+			KeyID        string   `json:"keyId"`
+			ServerIDs    []string `json:"serverIds"`
+			NewPort      int      `json:"newPort"`
+			ClearOldKeys bool     `json:"clearOldKeys"`
 		}
 		if err := decodePayload(payloadJSON, &req); err != nil {
 			return nil, true, err
@@ -136,7 +152,7 @@ func (e *coreEngine) dispatchSSHSFTPRPC(method, payloadJSON string) (any, bool, 
 		if err != nil {
 			return nil, true, err
 		}
-		res, err := sshMgr.DeploySSHKeyToServers(e.bgContext(), req.KeyID, req.ServerIDs, req.NewPort)
+		res, err := sshMgr.DeploySSHKeyToServers(e.bgContext(), req.KeyID, req.ServerIDs, req.NewPort, req.ClearOldKeys)
 		if res == nil {
 			res = []models.KeyDeployResult{}
 		}
