@@ -11,7 +11,13 @@ final class GravityCoreBridgeTests: XCTestCase {
         XCTAssertEqual(jsonObj["keyId"] as? String, "key-01")
         XCTAssertEqual(jsonObj["serverIds"] as? [String], ["srv-a", "srv-b"])
         XCTAssertEqual(jsonObj["newPort"] as? Int, 22222)
+        XCTAssertEqual(jsonObj["clearOldKeys"] as? Bool, false)
         XCTAssertNil(jsonObj["bindAsAuth"])
+
+        let clearPayload = DeployKeyPayload(keyId: "key-01", serverIds: ["srv-a"], newPort: 0, clearOldKeys: true)
+        let clearEncoded = try JSONEncoder().encode(clearPayload)
+        let clearObj = try XCTUnwrap(JSONSerialization.jsonObject(with: clearEncoded) as? [String: Any])
+        XCTAssertEqual(clearObj["clearOldKeys"] as? Bool, true)
 
         let fm = FileManager.default
         let rootDir = fm.temporaryDirectory.appendingPathComponent("gssh-deploytest-\(UUID().uuidString)", isDirectory: true)
@@ -58,6 +64,13 @@ final class GravityCoreBridgeTests: XCTestCase {
                 XCTAssertEqual(resCustomPort.count, 1)
                 XCTAssertEqual(resCustomPort.first?.serverId, "missing-srv")
                 XCTAssertEqual(resCustomPort.first?.ok, false)
+
+                let resClearOld: [KeyDeployResult] = try await GravityCoreBridge.shared.call(
+                    "deploySSHKey",
+                    DeployKeyPayload(keyId: key.id, serverIds: ["missing-srv"], newPort: 0, clearOldKeys: true)
+                )
+                XCTAssertEqual(resClearOld.count, 1)
+                XCTAssertEqual(resClearOld.first?.ok, false)
 
                 // Empty serverIds must be rejected by Go RPC validation
                 do {
@@ -182,5 +195,55 @@ final class GravityCoreBridgeTests: XCTestCase {
         vm.handleCoreEvent(inboxEnv)
         XCTAssertEqual(vm.syncInboxSeq, seqBefore &+ 1)
         XCTAssertEqual(vm.syncInbox.map(\.itemId), ["item-9"])
+    }
+
+    @MainActor
+    func testRenameSSHKeySequentialNamingAndFilenameExtensionStripping() async throws {
+        XCTAssertEqual(suggestedKeyNameFromFilename("aws-prod.pem"), "aws-prod")
+        XCTAssertEqual(suggestedKeyNameFromFilename("my_vps.KEY"), "my_vps")
+        XCTAssertEqual(suggestedKeyNameFromFilename("id_ed25519_vps2"), "id_ed25519_vps2")
+        XCTAssertEqual(suggestedKeyNameFromFilename(".pem"), ".pem")
+
+        let renamePayload = RenameKeyPayload(id: "k-1", name: "香港节点")
+        let renameData = try JSONEncoder().encode(renamePayload)
+        let renameObj = try XCTUnwrap(JSONSerialization.jsonObject(with: renameData) as? [String: Any])
+        XCTAssertEqual(renameObj["id"] as? String, "k-1")
+        XCTAssertEqual(renameObj["name"] as? String, "香港节点")
+
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("gssh-keyrename-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = rootDir.appendingPathComponent("data", isDirectory: true)
+        let tempDir = rootDir.appendingPathComponent("tmp", isDirectory: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        _ = try await GravityCoreBridge.shared.initialize(
+            dataDir: dataDir.path,
+            tempDir: tempDir.path,
+            deviceName: "XCTest-iPhone",
+            appVersion: "1.2.0",
+            deviceKeyHex: String(repeating: "c7", count: 32)
+        )
+
+        let vm = AppViewModel()
+        let gen1 = await vm.generateKey(name: "", algorithm: "ed25519", passphrase: "", comment: "")
+        let gen2 = await vm.generateKey(name: "   ", algorithm: "ed25519", passphrase: "", comment: "")
+        XCTAssertTrue(gen1)
+        XCTAssertTrue(gen2)
+        XCTAssertEqual(vm.sshKeys.map(\.name), ["ed25519", "ed25519-2"])
+
+        let targetId = try XCTUnwrap(vm.sshKeys.last?.id)
+        let emptyOK = await vm.renameKey(id: targetId, name: " \r\n ")
+        XCTAssertFalse(emptyOK)
+
+        let renameOK = await vm.renameKey(id: targetId, name: "主力服务器")
+        XCTAssertTrue(renameOK)
+        XCTAssertEqual(vm.toast?.text, "已重命名")
+        XCTAssertEqual(vm.sshKeys.first(where: { $0.id == targetId })?.name, "主力服务器")
+
+        for k in vm.sshKeys {
+            await vm.deleteKey(k.id)
+        }
     }
 }
