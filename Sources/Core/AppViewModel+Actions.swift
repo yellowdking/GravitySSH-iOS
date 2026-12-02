@@ -4,7 +4,17 @@ private struct ConnectPayload: Codable, Sendable { let serverId: String; let col
 private struct ResizePayload: Codable, Sendable { let sessionId: String; let cols: Int; let rows: Int }
 private struct GenerateKeyPayload: Codable, Sendable { let name: String; let algorithm: String; let passphrase: String; let comment: String }
 private struct ImportKeyPayload: Codable, Sendable { let name: String; let pemContent: String; let passphrase: String; let comment: String }
-struct DeployKeyPayload: Codable, Sendable { let keyId: String; let serverIds: [String]; let newPort: Int }
+struct RenameKeyPayload: Codable, Sendable { let id: String; let name: String }
+struct DeployKeyPayload: Codable, Sendable {
+    let keyId: String
+    let serverIds: [String]
+    let newPort: Int
+    let clearOldKeys: Bool
+
+    init(keyId: String, serverIds: [String], newPort: Int, clearOldKeys: Bool = false) {
+        self.keyId = keyId; self.serverIds = serverIds; self.newPort = newPort; self.clearOldKeys = clearOldKeys
+    }
+}
 private struct ClearHostPayload: Codable, Sendable { let host: String; let port: Int }
 private struct SuggestPayload: Codable, Sendable { let input: String; let serverId: String; let sessionId: String }
 private struct HistoryListPayload: Codable, Sendable { let serverId: String; let limit: Int }
@@ -60,44 +70,40 @@ extension AppViewModel {
     func deleteServer(_ id: String) async {
         do {
             let _: Bool = try await core.call("deleteServer", ["id": id])
-            servers.removeAll { $0.id == id }
-            showToast("已删除主机")
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+            servers.removeAll { $0.id == id }; showToast("已删除主机")
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func testConnection(_ req: ServerSaveRequest) async -> (Bool, String) {
         do {
             let msg: String = try await core.call("testServerConnection", req)
             return (true, msg.isEmpty ? "连接成功" : msg)
-        } catch {
-            return (false, error.localizedDescription)
-        }
+        } catch { return (false, error.localizedDescription) }
     }
 
     func generateKey(name: String, algorithm: String, passphrase: String, comment: String) async -> Bool {
         do {
             let _: SSHKeyMeta = try await core.call("generateSSHKey", GenerateKeyPayload(name: name, algorithm: algorithm, passphrase: passphrase, comment: comment))
             sshKeys = (try? await core.callEmpty("listSSHKeys")) ?? sshKeys
-            showToast("密钥已生成")
-            return true
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-            return false
-        }
+            showToast("密钥已生成"); return true
+        } catch { showToast(error.localizedDescription, isError: true); return false }
     }
 
     func importKey(name: String, pem: String, passphrase: String, comment: String) async -> Bool {
         do {
             let _: SSHKeyMeta = try await core.call("importSSHKey", ImportKeyPayload(name: name, pemContent: pem, passphrase: passphrase, comment: comment))
             sshKeys = (try? await core.callEmpty("listSSHKeys")) ?? sshKeys
-            showToast("密钥已导入")
-            return true
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-            return false
-        }
+            showToast("密钥已导入"); return true
+        } catch { showToast(error.localizedDescription, isError: true); return false }
+    }
+
+    func renameKey(id: String, name: String) async -> Bool {
+        do {
+            let updated: SSHKeyMeta = try await core.call("renameSSHKey", RenameKeyPayload(id: id, name: name))
+            if let idx = sshKeys.firstIndex(where: { $0.id == updated.id }) { sshKeys[idx] = updated }
+            sshKeys = (try? await core.callEmpty("listSSHKeys")) ?? sshKeys
+            showToast("已重命名"); return true
+        } catch { showToast(error.localizedDescription, isError: true); return false }
     }
 
     func deleteKey(_ id: String) async {
@@ -106,22 +112,18 @@ extension AppViewModel {
             sshKeys.removeAll { $0.id == id }
             servers = (try? await core.callEmpty("listServers")) ?? servers
             showToast("密钥已删除")
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
-    func deployKey(keyId: String, serverIds: [String], newPort: Int = 0) async -> [KeyDeployResult] {
+    func deployKey(keyId: String, serverIds: [String], newPort: Int = 0, clearOldKeys: Bool = false) async -> [KeyDeployResult] {
         do {
-            let results: [KeyDeployResult] = try await core.call("deploySSHKey", DeployKeyPayload(keyId: keyId, serverIds: serverIds, newPort: newPort))
+            let payload = DeployKeyPayload(keyId: keyId, serverIds: serverIds, newPort: newPort, clearOldKeys: clearOldKeys)
+            let results: [KeyDeployResult] = try await core.call("deploySSHKey", payload)
             sshKeys = (try? await core.callEmpty("listSSHKeys")) ?? sshKeys
             servers = (try? await core.callEmpty("listServers")) ?? servers
             await refreshSSHCache()
             return results
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-            return []
-        }
+        } catch { showToast(error.localizedDescription, isError: true); return [] }
     }
 
     func refreshSSHCache() async {
@@ -131,21 +133,15 @@ extension AppViewModel {
     func deleteTrustedHost(host: String, port: Int) async {
         do {
             let _: SSHCacheClearResult = try await core.call("clearSSHHostCache", ClearHostPayload(host: host, port: port))
-            await refreshSSHCache()
-            showToast("已清除主机指纹")
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+            await refreshSSHCache(); showToast("已清除主机指纹")
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func clearAllTrustedHosts() async {
         do {
             let _: SSHCacheClearResult = try await core.callEmpty("clearAllSSHCache")
-            await refreshSSHCache()
-            showToast("已清空全部主机指纹")
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+            await refreshSSHCache(); showToast("已清空全部主机指纹")
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func connect(server: ServerView, cols: Int = 80, rows: Int = 24) async {
