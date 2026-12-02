@@ -110,6 +110,17 @@ func mapHardeningExecError(out []byte, runErr error, newPort int) string {
 	return formatExecError("加固配置失败", out, runErr, 180).Error()
 }
 
+func formatClearOldKeysRollbackMessage(rbOut []byte, rbErr error) string {
+	if rbErr == nil {
+		return "清理原有密钥失败，已回滚"
+	}
+	detail := strings.TrimSpace(string(rbOut))
+	if detail == "" {
+		detail = rbErr.Error()
+	}
+	return fmt.Sprintf("清理原有密钥失败，回滚异常: %s", tailUTF8Safe(detail, 120))
+}
+
 func formatPostProbeRollbackMessage(newPort, oldPort int, rbOut []byte, rbErr error) string {
 	portChanged := newPort > 0 && newPort != oldPort
 	if rbErr == nil {
