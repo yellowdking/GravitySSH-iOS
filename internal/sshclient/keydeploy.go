@@ -23,6 +23,34 @@ var (
 	keyDeployRollbackTimeout      = 25 * time.Second
 )
 
+func getKeyDeployExecTimeout() time.Duration {
+	probeTimeoutMu.RLock()
+	defer probeTimeoutMu.RUnlock()
+	return keyDeployExecTimeout
+}
+
+func setKeyDeployExecTimeout(d time.Duration) time.Duration {
+	probeTimeoutMu.Lock()
+	prev := keyDeployExecTimeout
+	keyDeployExecTimeout = d
+	probeTimeoutMu.Unlock()
+	return prev
+}
+
+func getKeyDeployPostProbeDialTimeout() time.Duration {
+	probeTimeoutMu.RLock()
+	defer probeTimeoutMu.RUnlock()
+	return keyDeployPostProbeDialTimeout
+}
+
+func setKeyDeployPostProbeDialTimeout(d time.Duration) time.Duration {
+	probeTimeoutMu.Lock()
+	prev := keyDeployPostProbeDialTimeout
+	keyDeployPostProbeDialTimeout = d
+	probeTimeoutMu.Unlock()
+	return prev
+}
+
 func sanitizeAuthorizedPublicKey(raw string) (string, error) {
 	if strings.ContainsAny(raw, "\x00\r\n") {
 		return "", errors.New("公钥格式无效：不支持包含空字符或换行符的公钥")
@@ -247,7 +275,8 @@ func (m *Manager) deployKeyToOneServer(
 	}()
 
 	// Step A: Install authorized_keys over conn1 while keeping conn1 open.
-	if out, runErr := runSSHExec(ctx, dialRes.Client, buildKeyDeployCommand(pubKey), keyDeployExecTimeout, true); runErr != nil {
+	execTimeout := getKeyDeployExecTimeout()
+	if out, runErr := runSSHExec(ctx, dialRes.Client, buildKeyDeployCommand(pubKey), execTimeout, true); runErr != nil {
 		res.Message = formatExecError("写入公钥失败", out, runErr, 180).Error()
 		return res
 	}
@@ -274,7 +303,7 @@ func (m *Manager) deployKeyToOneServer(
 
 	// Step D2: Optionally back up and prune ~/.ssh/authorized_keys (+ authorized_keys2) to only pubKey.
 	if clearOldKeys {
-		if _, pruneErr := runSSHExec(ctx, dialRes.Client, buildClearOldKeysCommand(token, pubKey), keyDeployExecTimeout, true); pruneErr != nil {
+		if _, pruneErr := runSSHExec(ctx, dialRes.Client, buildClearOldKeysCommand(token, pubKey), execTimeout, true); pruneErr != nil {
 			rbCtx, cancelRb := context.WithTimeout(context.Background(), keyDeployRollbackTimeout)
 			akRbOut, akRbErr := runSSHExec(rbCtx, dialRes.Client, buildRestoreOldKeysCommand(token), keyDeployRollbackTimeout, true)
 			rbOut, rbErr := execRootScript(rbCtx, dialRes.Client, sshHardeningRollbackScript, token, newPort, oldPort, srv, keyDeployRollbackTimeout)
