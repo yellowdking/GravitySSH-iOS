@@ -9,7 +9,7 @@ import (
 )
 
 func TestVaultSyncMergeDoesNotLeakProxyOrJumpSecretsOnMismatchAndOverwriteSanitizesPresets(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "vault.gsv"), nil)
+	store, err := Open(filepath.Join(testTempDir(t), "vault.gsv"), nil)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestVaultSyncMergeDoesNotLeakProxyOrJumpSecretsOnMismatchAndOverwriteSaniti
 }
 
 func TestSaveServerMultiHopJumpCycleAndPortNormalization(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "vault.gsv"), nil)
+	store, err := Open(filepath.Join(testTempDir(t), "vault.gsv"), nil)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestSaveServerMultiHopJumpCycleAndPortNormalization(t *testing.T) {
 }
 
 func TestVaultSyncSanitizesKeysJumpCyclesAndKeepAliveZero(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "vault.gsv"), nil)
+	store, err := Open(filepath.Join(testTempDir(t), "vault.gsv"), nil)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
