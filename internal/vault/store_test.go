@@ -6,19 +6,35 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yellowdking/GravitySSH-iOS/internal/models"
 	"github.com/yellowdking/GravitySSH-iOS/internal/sshkey"
 )
 
+func testTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		for i := 0; i < 25; i++ {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
 func TestVaultEncryptedPersistenceAndSecretIsolation(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	vaultPath := filepath.Join(tmpDir, "vault.gsv")
 
 	store, err := Open(vaultPath, nil)
 	if err != nil {
 		t.Fatalf("Open vault failed: %v", err)
 	}
+	defer store.Close()
 
 	// Import an SSH key
 	privPEM, _, err := sshkey.GenerateKeyPair("ed25519", "prod@srv", "key-secret-pass")
@@ -100,6 +116,7 @@ func TestVaultEncryptedPersistenceAndSecretIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Re-open vault failed: %v", err)
 	}
+	defer store2.Close()
 
 	keys := store2.ListSSHKeys()
 	if len(keys) != 1 || keys[0].ID != meta.ID || keys[0].UsageCount != 1 {
@@ -173,7 +190,7 @@ func (f *failingProtector) IsUserBound() bool                  { return false }
 
 func TestVaultMutationRollbackOnSaveFailure(t *testing.T) {
 	fp := &failingProtector{}
-	vaultPath := filepath.Join(t.TempDir(), "vault.gsv")
+	vaultPath := filepath.Join(testTempDir(t), "vault.gsv")
 	store, err := Open(vaultPath, fp)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
@@ -229,11 +246,12 @@ func (c *countingProtector) IsUserBound() bool    { return false }
 
 func TestRecordCommandCoalescingAndCachedPasswordSave(t *testing.T) {
 	cp := &countingProtector{}
-	vaultPath := filepath.Join(t.TempDir(), "vault.gsv")
+	vaultPath := filepath.Join(testTempDir(t), "vault.gsv")
 	store, err := Open(vaultPath, cp)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
+	defer store.Close()
 	if err := store.SetPassword("", "fast-pw-123"); err != nil {
 		t.Fatalf("SetPassword failed: %v", err)
 	}
@@ -269,11 +287,12 @@ func TestRecordCommandCoalescingAndCachedPasswordSave(t *testing.T) {
 
 func TestMarkServerConnectedAndShortcutUseCoalesceAndBindKey(t *testing.T) {
 	cp := &countingProtector{}
-	vaultPath := filepath.Join(t.TempDir(), "vault.gsv")
+	vaultPath := filepath.Join(testTempDir(t), "vault.gsv")
 	store, err := Open(vaultPath, cp)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
+	defer store.Close()
 	srv, err := store.SaveServer(models.ServerSaveRequest{Name: "S1", Host: "10.0.0.1", Username: "root", Password: "pw"})
 	if err != nil {
 		t.Fatalf("SaveServer failed: %v", err)
@@ -327,7 +346,7 @@ func TestMarkServerConnectedAndShortcutUseCoalesceAndBindKey(t *testing.T) {
 
 func TestSSHKeySequentialNamingRenameRollbackAndSyncMerge(t *testing.T) {
 	fp := &failingProtector{}
-	vaultPath := filepath.Join(t.TempDir(), "vault.gsv")
+	vaultPath := filepath.Join(testTempDir(t), "vault.gsv")
 	store, err := Open(vaultPath, fp)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
@@ -421,7 +440,7 @@ func TestSSHKeySequentialNamingRenameRollbackAndSyncMerge(t *testing.T) {
 	}
 
 	// 5. Sync merge updates Name and increments sum.KeysUpdated
-	peerStore, err := Open(filepath.Join(t.TempDir(), "peer.gsv"), nil)
+	peerStore, err := Open(filepath.Join(testTempDir(t), "peer.gsv"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,4 +469,3 @@ func TestSSHKeySequentialNamingRenameRollbackAndSyncMerge(t *testing.T) {
 		t.Fatalf("expected peer vault key name updated to '香港主力节点', got %+v", peerStore.ListSSHKeys())
 	}
 }
-
