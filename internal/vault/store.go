@@ -152,6 +152,9 @@ func (s *Store) loadRawLocked(raw []byte) error {
 	s.data = loaded
 	s.locked = false
 	s.hasPassword = false
+	if s.syncKS != nil {
+		s.syncKS.resetSeenMsgCache()
+	}
 	return nil
 }
 
@@ -324,4 +327,3 @@ func (s *Store) isClosed() bool {
 	defer s.mu.RUnlock()
 	return s.closed
 }
-
