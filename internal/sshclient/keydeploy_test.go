@@ -166,7 +166,7 @@ func TestDeploySSHKeyToServersSeparateExecTimeoutClosesConn(t *testing.T) {
 		}
 	}()
 
-	store, err := vault.Open(filepath.Join(t.TempDir(), "vault.gsv"), testNoopProtector{})
+	store, err := vault.Open(filepath.Join(testTempDir(t), "vault.gsv"), testNoopProtector{})
 	if err != nil {
 		t.Fatalf("vault.Open: %v", err)
 	}
@@ -190,9 +190,8 @@ func TestDeploySSHKeyToServersSeparateExecTimeoutClosesConn(t *testing.T) {
 		t.Fatalf("SaveServer: %v", err)
 	}
 
-	prevExecTimeout := keyDeployExecTimeout
-	keyDeployExecTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { keyDeployExecTimeout = prevExecTimeout })
+	prevExecTimeout := setKeyDeployExecTimeout(200 * time.Millisecond)
+	t.Cleanup(func() { setKeyDeployExecTimeout(prevExecTimeout) })
 
 	m := NewManager(store, nil)
 	start := time.Now()
@@ -462,11 +461,10 @@ func (mh *mockHardeningHost) handleExec(cmd string, ch ssh.Channel) uint32 {
 func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing.T) {
 	khPath := useTempKnownHosts(t)
 
-	prevPostProbe := keyDeployPostProbeDialTimeout
-	keyDeployPostProbeDialTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { keyDeployPostProbeDialTimeout = prevPostProbe })
+	prevPostProbe := setKeyDeployPostProbeDialTimeout(300 * time.Millisecond)
+	t.Cleanup(func() { setKeyDeployPostProbeDialTimeout(prevPostProbe) })
 
-	store, err := vault.Open(filepath.Join(t.TempDir(), "vault.gsv"), testNoopProtector{})
+	store, err := vault.Open(filepath.Join(testTempDir(t), "vault.gsv"), testNoopProtector{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,11 +597,10 @@ func TestDeploySSHKeyPreProbeAbortHardeningPortSwitchAndStepERollback(t *testing
 func TestDeploySSHKeyClearOldKeysPruningAndZeroLockoutRollback(t *testing.T) {
 	khPath := useTempKnownHosts(t)
 
-	prevPostProbe := keyDeployPostProbeDialTimeout
-	keyDeployPostProbeDialTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { keyDeployPostProbeDialTimeout = prevPostProbe })
+	prevPostProbe := setKeyDeployPostProbeDialTimeout(300 * time.Millisecond)
+	t.Cleanup(func() { setKeyDeployPostProbeDialTimeout(prevPostProbe) })
 
-	store, err := vault.Open(filepath.Join(t.TempDir(), "vault.gsv"), testNoopProtector{})
+	store, err := vault.Open(filepath.Join(testTempDir(t), "vault.gsv"), testNoopProtector{})
 	if err != nil {
 		t.Fatal(err)
 	}
