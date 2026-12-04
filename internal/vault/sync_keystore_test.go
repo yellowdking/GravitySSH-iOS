@@ -328,6 +328,235 @@ func TestSeenMsgsPruningAdvancesReplayWatermark(t *testing.T) {
 	}
 }
 
+func TestV050MinSeenAtCacheEvictionConsistencyAndDeviceCardFields(t *testing.T) {
+	vp := filepath.Join(t.TempDir(), "v050_vault.gsv")
+	store, err := Open(vp, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks := store.SyncKeyStore()
+
+	// 1. Verify v0.5.0 DeviceCard fields (RelayOrigin, InboundTokenHash, PendingTokenDelete) & ListAllDevices.
+	activeCard := envelope.DeviceCard{
+		DeviceID:             strings.Repeat("a1", 16),
+		Label:                "MacBook-Pro",
+		Platform:             "macos",
+		SignPK:               strings.Repeat("S", 43),
+		KEMPK:                strings.Repeat("K", 43),
+		IssuedAt:             1710000000,
+		CardSig:              strings.Repeat("C", 86),
+		RelayOrigin:          "https://43.155.231.14:54843",
+		RelayID:              "rel_official",
+		MailboxID:            strings.Repeat("b2", 16),
+		OutboundDepositToken: "dep_tok_active",
+		InboundTokenID:       "dt_active_01",
+		InboundTokenHash:     strings.Repeat("d", 64),
+		PendingTokenDelete:   false,
+		PairedAt:             1710000010,
+		Revoked:              false,
+	}
+	tombstoneCard := envelope.DeviceCard{
+		DeviceID:           strings.Repeat("c3", 16),
+		Label:              "Old-Android",
+		Platform:           "android",
+		SignPK:             strings.Repeat("T", 43),
+		KEMPK:              strings.Repeat("M", 43),
+		IssuedAt:           1710000020,
+		CardSig:            strings.Repeat("D", 86),
+		RelayOrigin:        "https://198.51.100.7:54843",
+		RelayID:            "rel_custom",
+		InboundTokenID:     "dt_revoked_99",
+		InboundTokenHash:   strings.Repeat("e", 64),
+		PendingTokenDelete: true,
+		PairedAt:           1710000030,
+		Revoked:            true,
+	}
+	if err := ks.PutDevice(activeCard); err != nil {
+		t.Fatalf("PutDevice active failed: %v", err)
+	}
+	if err := ks.PutDevice(tombstoneCard); err != nil {
+		t.Fatalf("PutDevice tombstone failed: %v", err)
+	}
+
+	// Verify CachedManifestEntry.ManifestSHA256 preservation & expiry pruning.
+	now := time.Now().Unix()
+	if err := ks.PutCachedManifest(envelope.CachedManifestEntry{
+		ItemID:         "itm_v050",
+		CachedAt:       now,
+		ExpiresAt:      now + 3600,
+		ManifestSHA256: strings.Repeat("7", 64),
+		Manifest: envelope.Manifest{
+			EnvelopeVersion: 1,
+			MsgID:           strings.Repeat("5", 32),
+			AppID:           "com.yellowdking.gravityssh",
+			Schema:          "gravityssh.vault.v1",
+		},
+	}); err != nil {
+		t.Fatalf("PutCachedManifest failed: %v", err)
+	}
+	if err := ks.PutCachedManifest(envelope.CachedManifestEntry{
+		ItemID:    "itm_expired",
+		CachedAt:  now - 200,
+		ExpiresAt: now - 10,
+	}); err != nil {
+		t.Fatalf("PutCachedManifest expired failed: %v", err)
+	}
+	if gotCM, err := ks.GetCachedManifest("itm_v050"); err != nil || gotCM == nil || gotCM.ManifestSHA256 != strings.Repeat("7", 64) {
+		t.Fatalf("expected ManifestSHA256 preserved, got %+v err=%v", gotCM, err)
+	}
+	if expCM, err := ks.GetCachedManifest("itm_expired"); err != nil || expCM != nil {
+		t.Fatalf("expected expired cached manifest pruned, got %+v err=%v", expCM, err)
+	}
+
+	// 2. Verify MinSeenAtCache tracking on single insert, lower timestamp, and overwrite of minimum.
+	id0 := fmt.Sprintf("%032x", 1)
+	if err := ks.MarkSeenMsgID(id0, 500, now-100); err != nil {
+		t.Fatal(err)
+	}
+	ks.ramMu.Lock()
+	if !ks.hasMinSeenAt || ks.minSeenAtCache != now-100 {
+		ks.ramMu.Unlock()
+		t.Fatalf("expected minSeenAtCache=%d hasMinSeenAt=true, got %d/%v", now-100, ks.minSeenAtCache, ks.hasMinSeenAt)
+	}
+	ks.ramMu.Unlock()
+
+	// Updating id0 (the current minimum) to a newer SeenAt invalidates hasMinSeenAt cleanly.
+	if err := ks.MarkSeenMsgID(id0, 500, now-20); err != nil {
+		t.Fatal(err)
+	}
+	ks.ramMu.Lock()
+	if ks.hasMinSeenAt {
+		ks.ramMu.Unlock()
+		t.Fatal("expected hasMinSeenAt invalidated when overwriting min entry with larger SeenAt")
+	}
+	ks.ramMu.Unlock()
+
+	// Close & reopen to verify DeviceCard v0.5.0 fields persist across encrypted disk round-trip and cache resets on load.
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store2, err := Open(vp, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store2.Close()
+	ks2 := store2.SyncKeyStore()
+
+	visibleDevs, err := ks2.ListDevices()
+	if err != nil || len(visibleDevs) != 1 || visibleDevs[0].DeviceID != activeCard.DeviceID {
+		t.Fatalf("ListDevices mismatch: %+v err=%v", visibleDevs, err)
+	}
+	if visibleDevs[0].RelayOrigin != activeCard.RelayOrigin || visibleDevs[0].InboundTokenHash != activeCard.InboundTokenHash || visibleDevs[0].PendingTokenDelete {
+		t.Fatalf("activeCard v0.5.0 fields lost after reopen: %+v", visibleDevs[0])
+	}
+	allDevs, err := ks2.ListAllDevices()
+	if err != nil || len(allDevs) != 2 {
+		t.Fatalf("expected ListAllDevices=2 (including tombstoned card), got %+v err=%v", allDevs, err)
+	}
+	gotTomb, err := ks2.GetDevice(tombstoneCard.DeviceID)
+	if err != nil || gotTomb == nil || !gotTomb.Revoked || !gotTomb.PendingTokenDelete ||
+		gotTomb.RelayOrigin != tombstoneCard.RelayOrigin || gotTomb.InboundTokenHash != tombstoneCard.InboundTokenHash {
+		t.Fatalf("tombstoneCard v0.5.0 fields lost after reopen: %+v err=%v", gotTomb, err)
+	}
+
+	// 3. Seed 65,536 fresh entries in RAM (within 30d window) with deterministic tie-breaker on oldest SeenAt,
+	// then verify O(1) cache population (<=65536) and overMax==1 single-victim eviction (65537 -> 65536).
+	baseSeen := now - 7200
+	store2.mu.Lock()
+	store2.data.Sync.SeenMsgs = make(map[string]envelope.SeenMsgEntry, envelope.DefaultSeenMsgMaxEntries)
+	// Two entries share the minimum SeenAt=baseSeen, differing in CreatedAt (2000 vs 2005); CreatedAt=2000 must be evicted first!
+	tieVictimID := strings.Repeat("00", 15) + "02"
+	tieSurvivorID := strings.Repeat("00", 15) + "01"
+	store2.data.Sync.SeenMsgs[tieVictimID] = envelope.SeenMsgEntry{
+		MsgID:     tieVictimID,
+		CreatedAt: 2000,
+		SeenAt:    baseSeen,
+	}
+	store2.data.Sync.SeenMsgs[tieSurvivorID] = envelope.SeenMsgEntry{
+		MsgID:     tieSurvivorID,
+		CreatedAt: 2005,
+		SeenAt:    baseSeen,
+	}
+	for i := 2; i < envelope.DefaultSeenMsgMaxEntries-1; i++ {
+		const hexDigits = "0123456789abcdef"
+		id := strings.Repeat("1", 24) + string([]byte{
+			hexDigits[(i>>28)&0xf], hexDigits[(i>>24)&0xf],
+			hexDigits[(i>>20)&0xf], hexDigits[(i>>16)&0xf],
+			hexDigits[(i>>12)&0xf], hexDigits[(i>>8)&0xf],
+			hexDigits[(i>>4)&0xf], hexDigits[i&0xf],
+		})
+		store2.data.Sync.SeenMsgs[id] = envelope.SeenMsgEntry{
+			MsgID:     id,
+			CreatedAt: int64(3000 + i),
+			SeenAt:    baseSeen + 10 + int64(i),
+		}
+	}
+	store2.mu.Unlock()
+
+	// Entry #65536 (overMax == 0): populates minSeenAtCache = baseSeen without evicting anything.
+	fillID := strings.Repeat("aa", 16)
+	if err := ks2.MarkSeenMsgID(fillID, now, now); err != nil {
+		t.Fatalf("MarkSeenMsgID #65536 failed: %v", err)
+	}
+	ks2.ramMu.Lock()
+	gotMin65536, gotHas65536 := ks2.minSeenAtCache, ks2.hasMinSeenAt
+	ks2.ramMu.Unlock()
+	if !gotHas65536 || gotMin65536 != baseSeen {
+		t.Fatalf("expected minSeenAtCache=%d after #65536, got %d (has=%v)", baseSeen, gotMin65536, gotHas65536)
+	}
+	if wm, _ := ks2.GetReplayWatermark(); wm != 0 {
+		t.Fatalf("expected ReplayWatermarkTS=0 at exact cap 65536, got %d", wm)
+	}
+
+	// Entry #65537 (overMax == 1): evicts tieVictimID (CreatedAt=2000), keeps tieSurvivorID (SeenAt=baseSeen, CreatedAt=2005),
+	// sets ReplayWatermarkTS=2000 and keeps minSeenAtCache=baseSeen!
+	overflow1 := strings.Repeat("bb", 16)
+	if err := ks2.MarkSeenMsgID(overflow1, now, now); err != nil {
+		t.Fatalf("MarkSeenMsgID #65537 failed: %v", err)
+	}
+	if seen, _ := ks2.HasSeenMsgID(tieVictimID); seen {
+		t.Fatal("expected tieVictimID (CreatedAt=2000) to be evicted first")
+	}
+	if seen, _ := ks2.HasSeenMsgID(tieSurvivorID); !seen {
+		t.Fatal("expected tieSurvivorID (CreatedAt=2005) to remain")
+	}
+	if wm, _ := ks2.GetReplayWatermark(); wm != 2000 {
+		t.Fatalf("expected ReplayWatermarkTS=2000, got %d", wm)
+	}
+	ks2.ramMu.Lock()
+	if !ks2.hasMinSeenAt || ks2.minSeenAtCache != baseSeen {
+		ks2.ramMu.Unlock()
+		t.Fatalf("expected secondSeen=%d retained after tie eviction, got %d/%v", baseSeen, ks2.minSeenAtCache, ks2.hasMinSeenAt)
+	}
+	ks2.ramMu.Unlock()
+
+	// Next overflow evicts tieSurvivorID (CreatedAt=2005) and advances minSeenAtCache to baseSeen+12 (i=2)!
+	overflow2 := strings.Repeat("cc", 16)
+	if err := ks2.MarkSeenMsgID(overflow2, now, now); err != nil {
+		t.Fatalf("MarkSeenMsgID #65538 failed: %v", err)
+	}
+	if wm, _ := ks2.GetReplayWatermark(); wm != 2005 {
+		t.Fatalf("expected ReplayWatermarkTS=2005, got %d", wm)
+	}
+	ks2.ramMu.Lock()
+	if !ks2.hasMinSeenAt || ks2.minSeenAtCache != baseSeen+12 {
+		ks2.ramMu.Unlock()
+		t.Fatalf("expected minSeenAtCache=%d after second eviction, got %d/%v", baseSeen+12, ks2.minSeenAtCache, ks2.hasMinSeenAt)
+	}
+	ks2.ramMu.Unlock()
+
+	// ClearRAMCaches / LockBiometric resets minSeenAtCache & hasMinSeenAt cleanly.
+	if err := store2.LockBiometric(); err != nil {
+		t.Fatalf("LockBiometric failed: %v", err)
+	}
+	ks2.ramMu.Lock()
+	clearedOK := !ks2.hasMinSeenAt && ks2.minSeenAtCache == 0 && ks2.seenMsgCountCache == 0
+	ks2.ramMu.Unlock()
+	if !clearedOK {
+		t.Fatal("expected LockBiometric/ClearRAMCaches to reset minSeenAtCache & hasMinSeenAt")
+	}
+}
+
 func TestDeleteSSHKeyDowngradesAuthBothAndMacAppBundlePathGuard(t *testing.T) {
 	// WIN-P1-2: DeleteSSHKey downgrades AuthBoth -> AuthPassword when Password != "".
 	store, err := Open(filepath.Join(t.TempDir(), "vault.gsv"), nil)
