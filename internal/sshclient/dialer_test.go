@@ -15,18 +15,32 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yellowdking/GravitySSH-iOS/internal/models"
 	"github.com/yellowdking/GravitySSH-iOS/internal/sshkey"
 	"golang.org/x/crypto/ssh"
 )
 
+func testTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		for i := 0; i < 25; i++ {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
 func useTempKnownHosts(t *testing.T) string {
 	t.Helper()
-	khPath := filepath.Join(t.TempDir(), ".ssh", "known_hosts")
-	prev := knownHostsPathFunc
-	knownHostsPathFunc = func() string { return khPath }
-	t.Cleanup(func() { knownHostsPathFunc = prev })
+	khPath := filepath.Join(testTempDir(t), ".ssh", "known_hosts")
+	prev := setKnownHostsPathFunc(func() string { return khPath })
+	t.Cleanup(func() { setKnownHostsPathFunc(prev) })
 	return khPath
 }
 

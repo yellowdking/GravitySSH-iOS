@@ -92,7 +92,7 @@ func (m *Manager) knownHostsPath() string {
 			return fn()
 		}
 	}
-	return knownHostsPathFunc()
+	return getKnownHostsPathFunc()()
 }
 
 func CountKnownHosts(p string) int {
