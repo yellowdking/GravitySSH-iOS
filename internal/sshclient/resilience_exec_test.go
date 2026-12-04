@@ -442,9 +442,15 @@ func TestDisconnectDuringEstablishNeverEmitsConnectedAfterDisconnected(t *testin
 func TestKeepAliveLoopTimerNoDoubleCountWhenIntervalShort(t *testing.T) {
 	cli, _, _ := startStallingSSHServer(t, true, false, false, nil, nil)
 
+	probeTimeoutMu.Lock()
 	prevTimeout := keepAliveProbeTimeout
 	keepAliveProbeTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { keepAliveProbeTimeout = prevTimeout })
+	probeTimeoutMu.Unlock()
+	t.Cleanup(func() {
+		probeTimeoutMu.Lock()
+		keepAliveProbeTimeout = prevTimeout
+		probeTimeoutMu.Unlock()
+	})
 
 	m := NewManager(nil, nil)
 	stopCh := make(chan struct{})
