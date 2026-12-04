@@ -281,4 +281,5 @@ func (m *Manager) CloseAll() {
 		}
 		m.markDisconnected(s, "应用关闭")
 	}
+	m.bgWg.Wait()
 }
