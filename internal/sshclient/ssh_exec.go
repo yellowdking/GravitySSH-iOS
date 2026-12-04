@@ -22,6 +22,20 @@ const (
 
 var sftpInitTimeout = 15 * time.Second
 
+func getSFTPInitTimeout() time.Duration {
+	probeTimeoutMu.RLock()
+	defer probeTimeoutMu.RUnlock()
+	return sftpInitTimeout
+}
+
+func setSFTPInitTimeout(d time.Duration) time.Duration {
+	probeTimeoutMu.Lock()
+	prev := sftpInitTimeout
+	sftpInitTimeout = d
+	probeTimeoutMu.Unlock()
+	return prev
+}
+
 type sessionPipeCloser struct {
 	io.WriteCloser
 	guard *sshSessionGuard
@@ -108,7 +122,7 @@ func (g *sshSessionGuard) abort() {
 }
 
 func newSFTPClient(cli *ssh.Client) (*sftp.Client, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), sftpInitTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), getSFTPInitTimeout())
 	defer cancel()
 	return newSFTPClientWithContext(ctx, cli)
 }
