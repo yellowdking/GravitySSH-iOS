@@ -238,9 +238,8 @@ func TestGetSessionMetricsReturnsEarlyOnRTTProbeTimeout(t *testing.T) {
 	var sessionOpens atomic.Int32
 	cli, _, _ := startStallingSSHServer(t, true, false, false, &sessionOpens, nil)
 
-	prevTimeout := rttProbeTimeout
-	rttProbeTimeout = 150 * time.Millisecond
-	t.Cleanup(func() { rttProbeTimeout = prevTimeout })
+	prevTimeout := setRTTProbeTimeout(150 * time.Millisecond)
+	t.Cleanup(func() { setRTTProbeTimeout(prevTimeout) })
 
 	m := NewManager(nil, nil)
 	s := &sessionState{
