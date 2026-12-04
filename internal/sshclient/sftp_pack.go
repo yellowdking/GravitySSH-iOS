@@ -21,6 +21,20 @@ const maxPackedStderrBytes = 64 * 1024
 
 var packedDownloadTimeout = 30 * time.Minute
 
+func getPackedDownloadTimeout() time.Duration {
+	probeTimeoutMu.RLock()
+	defer probeTimeoutMu.RUnlock()
+	return packedDownloadTimeout
+}
+
+func setPackedDownloadTimeout(d time.Duration) time.Duration {
+	probeTimeoutMu.Lock()
+	prev := packedDownloadTimeout
+	packedDownloadTimeout = d
+	probeTimeoutMu.Unlock()
+	return prev
+}
+
 func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (int, error) {
 	client, err := m.getSSHClient(sessionID)
 	if err != nil {
@@ -36,7 +50,7 @@ func (m *Manager) SFTPDownloadPacked(sessionID, remotePath, localDir string) (in
 	parentDir := path.Dir(clean)
 	baseName := path.Base(clean)
 
-	dlCtx, cancel := m.sessionExecContext(sessionID, packedDownloadTimeout)
+	dlCtx, cancel := m.sessionExecContext(sessionID, getPackedDownloadTimeout())
 	defer cancel()
 	stopCh := m.SessionStopCh(sessionID)
 
