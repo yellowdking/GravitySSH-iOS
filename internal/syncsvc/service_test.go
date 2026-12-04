@@ -34,6 +34,7 @@ var testRelayBinPath string
 
 func findGoExecutable() string {
 	candidates := []string{
+		`C:\Users\me\go\pkg\mod\golang.org\toolchain@v0.0.1-go1.26.0.windows-amd64\bin\go.exe`,
 		`C:\Users\me\AppData\Local\GravitySSHTools\go\bin\go.exe`,
 	}
 	if goroot := runtime.GOROOT(); goroot != "" {
@@ -379,6 +380,7 @@ func TestBuiltInRelayAndFormatSyncErrorMinimalistCopy(t *testing.T) {
 		{envelope.NewError(envelope.ErrCodeUnsupportedVersion, false, 400, "unsupported proto_v 99", nil), "版本不兼容，请将两端升级至最新版本"},
 		{envelope.NewError(envelope.ErrCodeKeystoreError, false, 0, "open keystore", nil), "本地数据读写失败"},
 		{envelope.NewError(envelope.ErrCodeStorageIO, false, 0, "create synctool temp dir", nil), "本地数据读写失败"},
+		{envelope.NewError(envelope.ErrCodeInterruptedResumable, true, 0, "blob download interrupted with checkpoint saved", nil), "传输已中断，请重试以继续"},
 		{envelope.NewError(envelope.ErrCodeCancelled, false, 0, "operation cancelled", nil), "同步操作已取消"},
 		{envelope.NewError(envelope.ErrCodeBadRequest, false, 400, "open staging blob", nil), "同步请求无效"},
 		{envelope.NewError(envelope.ErrCodeURIInvalid, false, 0, "synctool://relay?u=https://1.2.3.4:54843#k=TOP_SECRET", nil), "中继或同步链接格式无效"},
@@ -432,8 +434,8 @@ func TestLiveOfficialRelayWhenRequested(t *testing.T) {
 	}
 	t.Logf("live relay mode=%s endpoint=%s server_version=%s rtt_ms=%d spool=%s ephemeral_wrap=%v features=%v",
 		mode, prof.Endpoint, pingRaw.ServerVersion, pingInfo.RTTMs, pingInfo.SpoolMode, hasWrap, capsRaw.Features)
-	if pingRaw.ServerVersion != "v0.4.2" || capsRaw.ServerVersion != "v0.4.2" || !hasWrap {
-		t.Fatalf("expected v0.4.2 with spool_ephemeral_wrap=true, got ping=%s caps=%s features=%v",
+	if pingRaw.ServerVersion != "v0.5.0" || capsRaw.ServerVersion != "v0.5.0" || !hasWrap {
+		t.Fatalf("expected v0.5.0 with spool_ephemeral_wrap=true, got ping=%s caps=%s features=%v",
 			pingRaw.ServerVersion, capsRaw.ServerVersion, capsRaw.Features)
 	}
 }
@@ -622,4 +624,3 @@ func TestWatchInboxLifecycleAndWrappedURI(t *testing.T) {
 		t.Fatal("expected StopWatchInbox to stay stopped across Resume/Restart")
 	}
 }
-
