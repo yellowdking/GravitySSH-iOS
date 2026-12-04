@@ -19,8 +19,9 @@ import (
 )
 
 var (
-	knownHostsMu       sync.Mutex
-	knownHostsPathFunc = DefaultKnownHostsPath
+	knownHostsMu         sync.Mutex
+	knownHostsPathFuncMu sync.RWMutex
+	knownHostsPathFunc   = DefaultKnownHostsPath
 
 	// defaultPreferredHostKeyAlgos matches OpenSSH's preference for modern Ed25519
 	// host keys first while still supporting ECDSA, RSA-SHA2, legacy RSA, and certs.
@@ -209,8 +210,26 @@ func expandHostKeyAlgorithms(keyType string) []string {
 	}
 }
 
+func getKnownHostsPathFunc() func() string {
+	knownHostsPathFuncMu.RLock()
+	fn := knownHostsPathFunc
+	knownHostsPathFuncMu.RUnlock()
+	if fn == nil {
+		return DefaultKnownHostsPath
+	}
+	return fn
+}
+
+func setKnownHostsPathFunc(fn func() string) func() string {
+	knownHostsPathFuncMu.Lock()
+	prev := knownHostsPathFunc
+	knownHostsPathFunc = fn
+	knownHostsPathFuncMu.Unlock()
+	return prev
+}
+
 func defaultPreferredHostKeyAlgorithms(hostname string) []string {
-	return preferredHostKeyAlgorithms(knownHostsPathFunc(), hostname)
+	return preferredHostKeyAlgorithms(getKnownHostsPathFunc()(), hostname)
 }
 
 // preferredHostKeyAlgorithms reads non-revoked known_hosts entries for hostname
@@ -317,7 +336,7 @@ func preferredHostKeyAlgorithms(khPath, hostname string) []string {
 }
 
 func defaultTOFUHostKeyCallback() ssh.HostKeyCallback {
-	return tofuHostKeyCallback(knownHostsPathFunc())
+	return tofuHostKeyCallback(getKnownHostsPathFunc()())
 }
 
 // tofuHostKeyCallback implements Trust-On-First-Use SSH host key verification backed
