@@ -327,3 +327,4 @@ func (s *Store) isClosed() bool {
 	defer s.mu.RUnlock()
 	return s.closed
 }
+
