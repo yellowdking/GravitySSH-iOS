@@ -85,7 +85,7 @@ final class AppViewModel: ObservableObject {
         self.touchSensitivity = TouchSensitivity(rawValue: defaults.string(forKey: kTouchSensitivity) ?? "standard") ?? .standard
         self.touchInertiaEnabled = (defaults.object(forKey: kTouchInertia) as? Bool) ?? true
         let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "1.2.1"
+        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "2.0.0"
         refreshBiometricCapability()
     }
 
