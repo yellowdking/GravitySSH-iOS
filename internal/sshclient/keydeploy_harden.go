@@ -176,14 +176,15 @@ func (m *Manager) probePostHardening(
 	expectedHostKey ssh.PublicKey,
 ) error {
 	var lastErr error
+	postProbeTimeout := getKeyDeployPostProbeDialTimeout()
 	for attempt := 0; attempt < 3; attempt++ {
 		start := time.Now()
-		err := m.probeKeyAuthOnce(ctx, srv, keyID, finalPort, expectedHostKey, keyDeployPostProbeDialTimeout)
+		err := m.probeKeyAuthOnce(ctx, srv, keyID, finalPort, expectedHostKey, postProbeTimeout)
 		if err == nil {
 			return nil
 		}
 		lastErr = err
-		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || time.Since(start) >= keyDeployPostProbeDialTimeout/2 {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || time.Since(start) >= postProbeTimeout/2 {
 			break
 		}
 		if attempt < 2 {
