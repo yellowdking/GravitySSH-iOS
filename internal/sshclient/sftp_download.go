@@ -57,7 +57,7 @@ func (m *Manager) DownloadFolderTarGz(sessionID, remotePath, localDestPath strin
 	parentDir := path.Dir(clean)
 	baseName := path.Base(clean)
 
-	dlCtx, cancel := m.sessionExecContext(sessionID, packedDownloadTimeout)
+	dlCtx, cancel := m.sessionExecContext(sessionID, getPackedDownloadTimeout())
 	defer cancel()
 	stopCh := m.SessionStopCh(sessionID)
 
