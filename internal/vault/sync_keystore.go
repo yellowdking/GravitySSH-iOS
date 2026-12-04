@@ -96,12 +96,24 @@ func normalizeSyncState(st *models.VaultSyncState) {
 type VaultSyncKeyStore struct {
 	store *Store
 
-	ramMu         sync.Mutex
-	manifestCache map[string]envelope.CachedManifestEntry
-	checkpoints   map[string]envelope.TransferCheckpoint
+	ramMu             sync.Mutex
+	minSeenAtCache    int64
+	hasMinSeenAt      bool
+	seenMsgCountCache int
+	manifestCache     map[string]envelope.CachedManifestEntry
+	checkpoints       map[string]envelope.TransferCheckpoint
 }
 
-var _ envelope.KeyStore = (*VaultSyncKeyStore)(nil)
+var (
+	_ envelope.KeyStore = (*VaultSyncKeyStore)(nil)
+	_ interface {
+		ListAllDevices() ([]envelope.DeviceCard, error)
+		GetReplayWatermark() (int64, error)
+		AddPendingTokenDelete(tokenID string) error
+		ListPendingTokenDeletes() ([]string, error)
+		RemovePendingTokenDelete(tokenID string) error
+	} = (*VaultSyncKeyStore)(nil)
+)
 
 func newVaultSyncKeyStore(s *Store) *VaultSyncKeyStore {
 	return &VaultSyncKeyStore{
@@ -121,12 +133,26 @@ func (s *Store) SyncKeyStore() *VaultSyncKeyStore {
 	return s.syncKS
 }
 
-// ClearRAMCaches immediately wipes in-memory ManifestCache and TransferCheckpoints.
+func (ks *VaultSyncKeyStore) resetSeenMsgCache() {
+	if ks == nil {
+		return
+	}
+	ks.ramMu.Lock()
+	ks.minSeenAtCache = 0
+	ks.hasMinSeenAt = false
+	ks.seenMsgCountCache = 0
+	ks.ramMu.Unlock()
+}
+
+// ClearRAMCaches immediately wipes in-memory ManifestCache, TransferCheckpoints, and SeenMsgs min-timestamp cache.
 func (ks *VaultSyncKeyStore) ClearRAMCaches() {
 	if ks == nil {
 		return
 	}
 	ks.ramMu.Lock()
+	ks.minSeenAtCache = 0
+	ks.hasMinSeenAt = false
+	ks.seenMsgCountCache = 0
 	clear(ks.manifestCache)
 	clear(ks.checkpoints)
 	ks.ramMu.Unlock()
@@ -170,9 +196,20 @@ func (ks *VaultSyncKeyStore) mutateSync(fn func(st *models.VaultSyncState) (chan
 		s.data.Sync.SeenMsgs = make(map[string]envelope.SeenMsgEntry)
 	}
 	backup := cloneVaultSyncState(s.data.Sync)
+	ks.ramMu.Lock()
+	prevMin := ks.minSeenAtCache
+	prevHas := ks.hasMinSeenAt
+	prevCount := ks.seenMsgCountCache
+	ks.ramMu.Unlock()
+
 	changed, err := fn(&s.data.Sync)
 	if err != nil {
 		s.data.Sync = backup
+		ks.ramMu.Lock()
+		ks.minSeenAtCache = prevMin
+		ks.hasMinSeenAt = prevHas
+		ks.seenMsgCountCache = prevCount
+		ks.ramMu.Unlock()
 		return err
 	}
 	if !changed {
@@ -180,6 +217,11 @@ func (ks *VaultSyncKeyStore) mutateSync(fn func(st *models.VaultSyncState) (chan
 	}
 	if saveErr := s.saveLocked(); saveErr != nil {
 		s.data.Sync = backup
+		ks.ramMu.Lock()
+		ks.minSeenAtCache = prevMin
+		ks.hasMinSeenAt = prevHas
+		ks.seenMsgCountCache = prevCount
+		ks.ramMu.Unlock()
 		return envelope.WrapError(envelope.ErrCodeKeystoreError, false, 0, "persist vault sync state", saveErr)
 	}
 	return nil
