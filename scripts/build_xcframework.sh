@@ -6,6 +6,9 @@ cd "$ROOT_DIR"
 
 MIN_IOS="16.0"
 OUT_DIR="${ROOT_DIR}/build/xcframework"
+VER="$(tr -d '\r\n ' < "${ROOT_DIR}/VERSION")"
+IFS='.' read -r MAJ MIN PAT <<< "${VER%%-*}"
+BUILD_NUM=$(( ${MAJ:-2} * 10000 + ${MIN:-0} * 100 + ${PAT:-0} ))
 
 rm -rf build/ios-device build/ios-sim build/fw-device build/fw-sim "$OUT_DIR"
 mkdir -p build/ios-device build/ios-sim "$OUT_DIR"
@@ -67,9 +70,9 @@ EOF
   <key>CFBundlePackageType</key>
   <string>FMWK</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0</string>
+  <string>${VER:-2.0.0}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUILD_NUM:-20000}</string>
   <key>CFBundleSupportedPlatforms</key>
   <array>
     <string>${platform_name}</string>
