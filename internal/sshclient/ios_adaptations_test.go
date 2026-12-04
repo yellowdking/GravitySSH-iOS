@@ -153,13 +153,17 @@ func startTarStreamExecSSHServer(t *testing.T, tarGzPayload []byte) string {
 }
 
 func TestSetSuspendedPausesKeepAliveDisconnectsAndProbesOnResume(t *testing.T) {
+	probeTimeoutMu.Lock()
 	origKA := keepAliveProbeTimeout
 	origWake := wakeProbeTimeout
 	keepAliveProbeTimeout = 35 * time.Millisecond
 	wakeProbeTimeout = 80 * time.Millisecond
+	probeTimeoutMu.Unlock()
 	t.Cleanup(func() {
+		probeTimeoutMu.Lock()
 		keepAliveProbeTimeout = origKA
 		wakeProbeTimeout = origWake
+		probeTimeoutMu.Unlock()
 	})
 
 	var allowKA atomic.Bool
@@ -210,7 +214,7 @@ func TestSetSuspendedPausesKeepAliveDisconnectsAndProbesOnResume(t *testing.T) {
 		dirCache: map[string]dirCacheEntry{},
 	}
 	sess2.keepAliveInFlight.Store(true)
-	sess2.keepAliveStartedAt.Store(time.Now().Add(-2 * wakeProbeTimeout).UnixNano())
+	sess2.keepAliveStartedAt.Store(time.Now().Add(-2 * getWakeProbeTimeout()).UnixNano())
 	m.mu.Lock()
 	m.sessions["ios-hung"] = sess2
 	m.mu.Unlock()
@@ -234,6 +238,7 @@ func TestSetSuspendedPausesKeepAliveDisconnectsAndProbesOnResume(t *testing.T) {
 	if !hungClosed {
 		t.Fatal("expected stale hung pre-suspend keepalive probe to mark session disconnected on SetSuspended(false)")
 	}
+	m.CloseAll()
 }
 
 func TestSetKnownHostsPathChmodAndDownloadFolderTarGz(t *testing.T) {
