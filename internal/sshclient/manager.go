@@ -98,6 +98,7 @@ type Manager struct {
 	knownHostsPathFn  func() string
 	suspended         atomic.Bool
 	resumeSeq         atomic.Uint64
+	bgWg              sync.WaitGroup
 }
 
 func NewManager(store *vault.Store, events EventSink) *Manager {
