@@ -79,6 +79,20 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+func testTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		for i := 0; i < 25; i++ {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
 func startLiveRelay(t *testing.T, spoolMode string) string {
 	t.Helper()
 	if testRelayBinPath == "" {
@@ -91,7 +105,7 @@ func startLiveRelay(t *testing.T, spoolMode string) string {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 
-	dataDir := t.TempDir()
+	dataDir := testTempDir(t)
 	initCmd := exec.Command(testRelayBinPath, "init", "--public-host", "127.0.0.1", "--listen", addr, "--data-dir", dataDir)
 	initOut, err := initCmd.CombinedOutput()
 	if err != nil {
@@ -151,7 +165,7 @@ type testPeer struct {
 
 func newTestPeer(t *testing.T, label string) *testPeer {
 	t.Helper()
-	store, err := vault.Open(filepath.Join(t.TempDir(), "vault.gsv"), nil)
+	store, err := vault.Open(filepath.Join(testTempDir(t), "vault.gsv"), nil)
 	if err != nil {
 		t.Fatalf("vault.Open: %v", err)
 	}
@@ -159,6 +173,12 @@ func newTestPeer(t *testing.T, label string) *testPeer {
 		store:    store,
 		previews: make(map[string]models.SyncBundle),
 	}
+	t.Cleanup(func() {
+		if p.mgr != nil {
+			p.mgr.CloseAllOnLock()
+		}
+		_ = store.Close()
+	})
 	p.mgr = NewManager(
 		func(eventName string, payload any) {
 			p.mu.Lock()
@@ -193,10 +213,6 @@ func newTestPeer(t *testing.T, label string) *testPeer {
 	if err := p.mgr.SetDeviceLabel(store, label); err != nil {
 		t.Fatalf("SetDeviceLabel: %v", err)
 	}
-	t.Cleanup(func() {
-		p.mgr.CloseAllOnLock()
-		_ = store.Close()
-	})
 	return p
 }
 
@@ -624,4 +640,3 @@ func TestWatchInboxLifecycleAndWrappedURI(t *testing.T) {
 		t.Fatal("expected StopWatchInbox to stay stopped across Resume/Restart")
 	}
 }
-
