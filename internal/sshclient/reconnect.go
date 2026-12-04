@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 const maxKeepAliveFailures = 3
 
 var (
+	probeTimeoutMu        sync.RWMutex
 	keepAliveProbeTimeout = 10 * time.Second
 	wakeProbeTimeout      = 2500 * time.Millisecond
 	errProbeInFlight      = errors.New("keepalive probe already in flight")
@@ -20,6 +22,18 @@ var (
 	pumpBatchMaxBytes     = 64 * 1024
 	pumpReadBufSize       = 32 * 1024
 )
+
+func getKeepAliveProbeTimeout() time.Duration {
+	probeTimeoutMu.RLock()
+	defer probeTimeoutMu.RUnlock()
+	return keepAliveProbeTimeout
+}
+
+func getWakeProbeTimeout() time.Duration {
+	probeTimeoutMu.RLock()
+	defer probeTimeoutMu.RUnlock()
+	return wakeProbeTimeout
+}
 
 func (m *Manager) SetSuspended(suspended bool) {
 	if m == nil {
@@ -42,7 +56,11 @@ func (m *Manager) SetSuspended(suspended bool) {
 	m.mu.RUnlock()
 
 	for _, sess := range active {
-		go m.probeOnResume(sess, seq)
+		m.bgWg.Add(1)
+		go func(s *sessionState) {
+			defer m.bgWg.Done()
+			m.probeOnResume(s, seq)
+		}(sess)
 	}
 }
 
@@ -76,6 +94,7 @@ func waitInFlightKeepAliveClear(sess *sessionState, stopCh <-chan struct{}, maxW
 }
 
 func (m *Manager) probeOnResume(sess *sessionState, seq uint64) {
+	wakeTimeout := getWakeProbeTimeout()
 	sess.mu.Lock()
 	var client *ssh.Client
 	if sess.dialRes != nil {
@@ -88,7 +107,7 @@ func (m *Manager) probeOnResume(sess *sessionState, seq uint64) {
 		return
 	}
 
-	err := sendKeepAliveProbeWithStart(client, stopCh, wakeProbeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
+	err := sendKeepAliveProbeWithStart(client, stopCh, wakeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
@@ -98,16 +117,16 @@ func (m *Manager) probeOnResume(sess *sessionState, seq uint64) {
 
 	if errors.Is(err, errProbeInFlight) {
 		startedNano := sess.keepAliveStartedAt.Load()
-		if startedNano > 0 && time.Since(time.Unix(0, startedNano)) >= wakeProbeTimeout {
+		if startedNano > 0 && time.Since(time.Unix(0, startedNano)) >= wakeTimeout {
 			// Pre-suspend probe has already hung past wakeProbeTimeout on a dead socket; force-close & disconnect.
 			_ = client.Close()
 			m.markDisconnected(sess, "连接心跳超时，会话已断开")
 			return
 		}
-		rem := wakeProbeTimeout
+		rem := wakeTimeout
 		if startedNano > 0 {
-			if elapsed := time.Since(time.Unix(0, startedNano)); elapsed > 0 && elapsed < wakeProbeTimeout {
-				rem = wakeProbeTimeout - elapsed
+			if elapsed := time.Since(time.Unix(0, startedNano)); elapsed > 0 && elapsed < wakeTimeout {
+				rem = wakeTimeout - elapsed
 			}
 		}
 		if !waitInFlightKeepAliveClear(sess, stopCh, rem) {
@@ -123,7 +142,7 @@ func (m *Manager) probeOnResume(sess *sessionState, seq uint64) {
 		}
 	} else if sess.keepAliveInFlight.Load() {
 		// Our first wake probe timed out and is still blocked in SendRequest; give it one confirmation window.
-		if !waitInFlightKeepAliveClear(sess, stopCh, wakeProbeTimeout) {
+		if !waitInFlightKeepAliveClear(sess, stopCh, wakeTimeout) {
 			if m.suspended.Load() || m.resumeSeq.Load() != seq {
 				return
 			}
@@ -136,7 +155,7 @@ func (m *Manager) probeOnResume(sess *sessionState, seq uint64) {
 		}
 	}
 
-	err2 := sendKeepAliveProbeWithStart(client, stopCh, wakeProbeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
+	err2 := sendKeepAliveProbeWithStart(client, stopCh, wakeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
 	if err2 == nil || errors.Is(err2, context.Canceled) {
 		return
 	}
@@ -312,7 +331,7 @@ func (m *Manager) keepAliveLoop(sess *sessionState, stopCh chan struct{}, interv
 				return
 			}
 			seq := m.resumeSeq.Load()
-			err := sendKeepAliveProbeWithStart(client, stopCh, keepAliveProbeTimeout, &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
+			err := sendKeepAliveProbeWithStart(client, stopCh, getKeepAliveProbeTimeout(), &sess.keepAliveInFlight, &sess.keepAliveStartedAt)
 			if errors.Is(err, context.Canceled) {
 				return
 			}
