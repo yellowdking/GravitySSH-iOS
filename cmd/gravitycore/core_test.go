@@ -10,9 +10,24 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yellowdking/GravitySSH-iOS/internal/models"
 )
+
+func testTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		for i := 0; i < 25; i++ {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	return dir
+}
 
 func newTestDeviceKeyHex(t *testing.T) string {
 	t.Helper()
@@ -45,14 +60,13 @@ func callRPC[T any](t *testing.T, eng *coreEngine, method, payload string) T {
 }
 
 func TestCoreEngineVaultLifecycleLockUnlockResetAndBiometricLock(t *testing.T) {
+	dataDir := filepath.Join(testTempDir(t), "Library", "Application Support", "GravitySSH")
+	tempDir := filepath.Join(testTempDir(t), "tmp")
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
-
-	dataDir := filepath.Join(t.TempDir(), "Library", "Application Support", "GravitySSH")
-	tempDir := filepath.Join(t.TempDir(), "tmp")
 	keyHex := newTestDeviceKeyHex(t)
 
-	initRaw := eng.Init(dataDir, tempDir, "Test-iPhone-16", "1.0.0", keyHex)
+	initRaw := eng.Init(dataDir, tempDir, "Test-iPhone-16", "", keyHex)
 	var initResp struct {
 		OK    bool                  `json:"ok"`
 		Data  models.VaultLockState `json:"data"`
@@ -60,6 +74,9 @@ func TestCoreEngineVaultLifecycleLockUnlockResetAndBiometricLock(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(initRaw), &initResp); err != nil || !initResp.OK {
 		t.Fatalf("Init failed: %s (err=%v)", initRaw, err)
+	}
+	if gotVer := eng.getAppVersion(); gotVer != "2.0.0" {
+		t.Fatalf("expected default getAppVersion() == 2.0.0, got %q", gotVer)
 	}
 	if initResp.Data.Locked || initResp.Data.HasPassword {
 		t.Fatalf("expected fresh vault unlocked without password, got %+v", initResp.Data)
@@ -126,13 +143,12 @@ func TestCoreEngineVaultLifecycleLockUnlockResetAndBiometricLock(t *testing.T) {
 }
 
 func TestCoreEngineSyncOverviewShortcutsAutocompleteAndSSHCache(t *testing.T) {
+	dataDir := filepath.Join(testTempDir(t), "AppSupport")
+	tempDir := filepath.Join(testTempDir(t), "tmp")
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
-
-	dataDir := filepath.Join(t.TempDir(), "AppSupport")
-	tempDir := filepath.Join(t.TempDir(), "tmp")
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "1.0.0", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "2.0.0", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
@@ -230,13 +246,12 @@ func TestEventQueueCoalescesTerminalChunksUpTo32KiBAndPreservesOrdering(t *testi
 }
 
 func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.T) {
+	dataDir := filepath.Join(testTempDir(t), "AppSupport")
+	tempDir := filepath.Join(testTempDir(t), "tmp")
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
-
-	dataDir := filepath.Join(t.TempDir(), "AppSupport")
-	tempDir := filepath.Join(t.TempDir(), "tmp")
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "1.1.0", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "2.0.0", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
