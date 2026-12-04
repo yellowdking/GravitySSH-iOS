@@ -110,31 +110,129 @@ func (ks *VaultSyncKeyStore) MarkSeenMsgID(msgID string, createdAt, seenAt int64
 		return nil
 	}
 	return ks.mutateSync(func(st *models.VaultSyncState) (bool, error) {
+		ks.ramMu.Lock()
+		minSeen := ks.minSeenAtCache
+		hasMin := ks.hasMinSeenAt
+		if hasMin && len(st.SeenMsgs) != ks.seenMsgCountCache {
+			minSeen = 0
+			hasMin = false
+		}
+		ks.ramMu.Unlock()
+
+		commitCache := func(nextMin int64, nextHas bool) {
+			ks.ramMu.Lock()
+			ks.minSeenAtCache = nextMin
+			ks.hasMinSeenAt = nextHas
+			if nextHas {
+				ks.seenMsgCountCache = len(st.SeenMsgs)
+			} else {
+				ks.seenMsgCountCache = 0
+			}
+			ks.ramMu.Unlock()
+		}
+
+		prev, existed := st.SeenMsgs[id]
 		st.SeenMsgs[id] = envelope.SeenMsgEntry{
 			MsgID:     id,
 			CreatedAt: createdAt,
 			SeenAt:    seenAt,
 		}
+		if existed && hasMin && prev.SeenAt == minSeen && seenAt > minSeen {
+			hasMin = false
+		} else if len(st.SeenMsgs) == 1 {
+			minSeen = seenAt
+			hasMin = true
+		} else if hasMin && seenAt < minSeen {
+			minSeen = seenAt
+		}
+
+		// Prune entries older than 30 days when count exceeds DefaultSeenMsgMinEntries,
+		// and enforce DefaultSeenMsgMaxEntries hard cap — advancing ReplayWatermarkTS on any eviction.
 		if len(st.SeenMsgs) > envelope.DefaultSeenMsgMinEntries {
 			cutoff := time.Now().Unix() - int64(envelope.DefaultSeenMsgRetentionDays*86400)
+			overMax := len(st.SeenMsgs) - envelope.DefaultSeenMsgMaxEntries
+			if overMax <= 0 {
+				if !hasMin {
+					first := true
+					for _, e := range st.SeenMsgs {
+						if first || e.SeenAt < minSeen {
+							minSeen = e.SeenAt
+							first = false
+						}
+					}
+					hasMin = !first
+				}
+				if hasMin && minSeen >= cutoff {
+					commitCache(minSeen, hasMin)
+					return true, nil
+				}
+			} else if overMax == 1 && hasMin && minSeen >= cutoff {
+				var victim envelope.SeenMsgEntry
+				hasVictim := false
+				var secondSeen int64
+				hasSecond := false
+				for _, e := range st.SeenMsgs {
+					if !hasVictim {
+						victim = e
+						hasVictim = true
+						continue
+					}
+					smaller := e.SeenAt < victim.SeenAt ||
+						(e.SeenAt == victim.SeenAt && (e.CreatedAt < victim.CreatedAt || (e.CreatedAt == victim.CreatedAt && e.MsgID < victim.MsgID)))
+					if smaller {
+						if !hasSecond || victim.SeenAt < secondSeen {
+							secondSeen = victim.SeenAt
+							hasSecond = true
+						}
+						victim = e
+					} else if !hasSecond || e.SeenAt < secondSeen {
+						secondSeen = e.SeenAt
+						hasSecond = true
+					}
+				}
+				if hasVictim {
+					if victim.CreatedAt > st.ReplayWatermarkTS {
+						st.ReplayWatermarkTS = victim.CreatedAt
+					}
+					delete(st.SeenMsgs, victim.MsgID)
+				}
+				commitCache(secondSeen, hasSecond)
+				return true, nil
+			}
+
 			entries := make([]envelope.SeenMsgEntry, 0, len(st.SeenMsgs))
 			for _, e := range st.SeenMsgs {
 				entries = append(entries, e)
 			}
-			sort.Slice(entries, func(i, j int) bool { return entries[i].SeenAt < entries[j].SeenAt })
+			sort.Slice(entries, func(i, j int) bool {
+				if entries[i].SeenAt != entries[j].SeenAt {
+					return entries[i].SeenAt < entries[j].SeenAt
+				}
+				if entries[i].CreatedAt != entries[j].CreatedAt {
+					return entries[i].CreatedAt < entries[j].CreatedAt
+				}
+				return entries[i].MsgID < entries[j].MsgID
+			})
+			hasMin = false
 			for _, e := range entries {
 				needCapEvict := len(st.SeenMsgs) > envelope.DefaultSeenMsgMaxEntries
 				if !needCapEvict && len(st.SeenMsgs) <= envelope.DefaultSeenMsgMinEntries {
+					minSeen = e.SeenAt
+					hasMin = true
 					break
 				}
-				if needCapEvict || e.SeenAt < cutoff {
-					if e.CreatedAt > st.ReplayWatermarkTS {
-						st.ReplayWatermarkTS = e.CreatedAt
-					}
-					delete(st.SeenMsgs, e.MsgID)
+				if !needCapEvict && e.SeenAt >= cutoff {
+					minSeen = e.SeenAt
+					hasMin = true
+					break
 				}
+				if e.CreatedAt > st.ReplayWatermarkTS {
+					st.ReplayWatermarkTS = e.CreatedAt
+				}
+				delete(st.SeenMsgs, e.MsgID)
 			}
 		}
+		commitCache(minSeen, hasMin)
 		return true, nil
 	})
 }
@@ -143,9 +241,14 @@ func (ks *VaultSyncKeyStore) GetCachedManifest(itemID string) (*envelope.CachedM
 	if err := ks.checkAccessible(); err != nil {
 		return nil, err
 	}
+	now := time.Now().Unix()
 	ks.ramMu.Lock()
 	defer ks.ramMu.Unlock()
 	if e, ok := ks.manifestCache[itemID]; ok {
+		if e.ExpiresAt > 0 && e.ExpiresAt < now {
+			delete(ks.manifestCache, itemID)
+			return nil, nil
+		}
 		cp := e
 		return &cp, nil
 	}
@@ -156,8 +259,16 @@ func (ks *VaultSyncKeyStore) PutCachedManifest(entry envelope.CachedManifestEntr
 	if err := ks.checkAccessible(); err != nil {
 		return err
 	}
+	now := time.Now().Unix()
 	ks.ramMu.Lock()
-	ks.manifestCache[entry.ItemID] = entry
+	for id, ce := range ks.manifestCache {
+		if ce.ExpiresAt > 0 && ce.ExpiresAt < now {
+			delete(ks.manifestCache, id)
+		}
+	}
+	if entry.ExpiresAt <= 0 || entry.ExpiresAt >= now {
+		ks.manifestCache[entry.ItemID] = entry
+	}
 	ks.ramMu.Unlock()
 	return nil
 }
