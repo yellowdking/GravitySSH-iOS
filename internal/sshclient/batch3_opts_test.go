@@ -132,9 +132,8 @@ func TestGetSFTPSingleFlightAndBoundedTimeout(t *testing.T) {
 	_ = results[0].Close()
 
 	// 2. Bounded timeout on stalled SFTP subsystem init.
-	prevTimeout := sftpInitTimeout
-	sftpInitTimeout = 150 * time.Millisecond
-	t.Cleanup(func() { sftpInitTimeout = prevTimeout })
+	prevTimeout := setSFTPInitTimeout(150 * time.Millisecond)
+	t.Cleanup(func() { setSFTPInitTimeout(prevTimeout) })
 
 	stallCli, _, _ := startStallingSSHServer(t, false, true, false, nil, nil)
 	m2 := NewManager(nil, nil)
@@ -276,4 +275,3 @@ func TestWriteInputReleasesWriteMuBeforeOnCommand(t *testing.T) {
 		t.Fatalf("unexpected stdin stream: %q", got)
 	}
 }
-

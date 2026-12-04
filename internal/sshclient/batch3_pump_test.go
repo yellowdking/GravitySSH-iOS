@@ -44,9 +44,8 @@ func (s *termDataSink) Emit(eventName string, data ...any) {
 }
 
 func TestPumpOutputCoalescingPreservesExactBytes(t *testing.T) {
-	prevWin := pumpBatchWindow
-	pumpBatchWindow = 15 * time.Millisecond
-	t.Cleanup(func() { pumpBatchWindow = prevWin })
+	prevWin := setPumpBatchWindow(15 * time.Millisecond)
+	t.Cleanup(func() { setPumpBatchWindow(prevWin) })
 
 	sink := &termDataSink{}
 	m := NewManager(nil, sink)
