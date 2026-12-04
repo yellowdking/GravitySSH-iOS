@@ -232,6 +232,8 @@ func FormatSyncError(err error) error {
 		return errors.New("版本不兼容，请将两端升级至最新版本")
 	case envelope.ErrCodeKeystoreError, envelope.ErrCodeStorageIO:
 		return errors.New("本地数据读写失败")
+	case envelope.ErrCodeInterruptedResumable:
+		return errors.New("传输已中断，请重试以继续")
 	case envelope.ErrCodeCancelled:
 		return errors.New("同步操作已取消")
 	case envelope.ErrCodeBadRequest:
@@ -364,6 +366,11 @@ func extractAckServerTS(details map[string]any) (int64, bool) {
 		case int64:
 			if n > 0 && n <= envelope.MaxSafeIntJS {
 				return n, true
+			}
+		case int:
+			v64 := int64(n)
+			if v64 > 0 && v64 <= envelope.MaxSafeIntJS {
+				return v64, true
 			}
 		case string:
 			if i, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil && i > 0 && i <= envelope.MaxSafeIntJS {
