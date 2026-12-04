@@ -35,6 +35,20 @@ func getWakeProbeTimeout() time.Duration {
 	return wakeProbeTimeout
 }
 
+func getPumpBatchWindow() time.Duration {
+	probeTimeoutMu.RLock()
+	defer probeTimeoutMu.RUnlock()
+	return pumpBatchWindow
+}
+
+func setPumpBatchWindow(d time.Duration) time.Duration {
+	probeTimeoutMu.Lock()
+	prev := pumpBatchWindow
+	pumpBatchWindow = d
+	probeTimeoutMu.Unlock()
+	return prev
+}
+
 func (m *Manager) SetSuspended(suspended bool) {
 	if m == nil {
 		return
@@ -226,7 +240,8 @@ func (m *Manager) pumpOutput(sessionID string, r io.Reader, rec *CommandRecorder
 			if rec != nil {
 				rec.FeedOutput(chunk)
 			}
-			if len(pending) == 0 && len(chunkCh) == 0 && (lastFlush.IsZero() || time.Since(lastFlush) >= pumpBatchWindow) {
+			batchWin := getPumpBatchWindow()
+			if len(pending) == 0 && len(chunkCh) == 0 && (lastFlush.IsZero() || time.Since(lastFlush) >= batchWin) {
 				m.emitTerminalData(sessionID, chunk)
 				lastFlush = time.Now()
 				continue
@@ -238,9 +253,9 @@ func (m *Manager) pumpOutput(sessionID string, r io.Reader, rec *CommandRecorder
 			}
 			if timerC == nil {
 				if timer == nil {
-					timer = time.NewTimer(pumpBatchWindow)
+					timer = time.NewTimer(batchWin)
 				} else {
-					timer.Reset(pumpBatchWindow)
+					timer.Reset(batchWin)
 				}
 				timerC = timer.C
 			}
