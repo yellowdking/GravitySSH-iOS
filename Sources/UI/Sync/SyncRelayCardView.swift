@@ -182,7 +182,7 @@ struct SyncRelayCardView: View {
             RenameDeviceSheet(initialLabel: localLabel) { nextLabel in
                 await vm.saveDeviceLabel(nextLabel)
             }
-            .presentationDetents([.height(240)])
+            .presentationDetents([.height(250), .medium])
         }
     }
 
@@ -286,22 +286,25 @@ private struct RenameDeviceSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                AgTextField(label: "本机名称", placeholder: "iPhone", text: $labelText)
-                Spacer(minLength: 0)
-                AgPrimaryButton(title: "保存", isLoading: isSaving) {
-                    let trimmed = String(labelText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
-                    guard !trimmed.isEmpty, !isSaving else { return }
-                    isSaving = true
-                    Task {
-                        let ok = await onSave(trimmed)
-                        isSaving = false
-                        if ok { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AgTextField(label: "本机名称", placeholder: "iPhone", text: $labelText)
+                    AgPrimaryButton(title: "保存", isLoading: isSaving) {
+                        let trimmed = String(labelText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+                        guard !trimmed.isEmpty, !isSaving else { return }
+                        AgKeyboard.dismiss()
+                        isSaving = true
+                        Task {
+                            let ok = await onSave(trimmed)
+                            isSaving = false
+                            if ok { dismiss() }
+                        }
                     }
+                    .disabled(labelText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .disabled(labelText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(16)
             }
-            .padding(16)
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("本机名称")
             .navigationBarTitleDisplayMode(.inline)
