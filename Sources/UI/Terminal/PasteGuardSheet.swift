@@ -121,7 +121,7 @@ struct PasteGuardSheet: View {
                     }
                 }
                 .padding(14)
-                .background(AgPalette.surface)
+                .background(AgPalette.surface.ignoresSafeArea(edges: .bottom))
             }
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("粘贴拦截")

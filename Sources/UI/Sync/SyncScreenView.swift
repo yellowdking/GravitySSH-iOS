@@ -87,7 +87,7 @@ struct SyncScreenView: View {
                         Task { await vm.cancelSyncFlow() }
                     }
                 )
-                .presentationDetents([.height(290)])
+                .presentationDetents([.height(320), .medium, .large])
                 .interactiveDismissDisabled(true)
             }
         }
@@ -105,7 +105,7 @@ struct SyncScreenView: View {
                         Task { await vm.confirmSAS(false) }
                     }
                 )
-                .presentationDetents([.height(300)])
+                .presentationDetents([.height(320), .medium])
                 .interactiveDismissDisabled(true)
             }
         }
@@ -114,7 +114,7 @@ struct SyncScreenView: View {
             set: { if !$0 { dismissPreviewState() } }
         )) {
             SyncPreviewSheet(vm: vm)
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
         }
     }
 

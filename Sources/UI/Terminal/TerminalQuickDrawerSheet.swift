@@ -303,40 +303,50 @@ private struct DrawerCommandConfirmSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                if !safetyNote.isEmpty {
-                    AgBanner(text: safetyNote, color: AgPalette.amber)
-                }
-
-                if requiresSshPort {
-                    AgTextField(
-                        label: "放行端口",
-                        placeholder: "22",
-                        text: $sshPortText,
-                        monospaced: true,
-                        keyboard: .numberPad
-                    )
-                }
-
+            VStack(spacing: 0) {
                 ScrollView {
-                    Text(resolvedCommand)
-                        .font(AgFont.mono(12))
-                        .foregroundColor(AgPalette.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(AgPalette.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AgPalette.border, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !safetyNote.isEmpty {
+                            AgBanner(text: safetyNote, color: AgPalette.amber)
+                        }
+
+                        if requiresSshPort {
+                            AgTextField(
+                                label: "放行端口",
+                                placeholder: "22",
+                                text: Binding(
+                                    get: { sshPortText },
+                                    set: { sshPortText = String($0.filter(\.isNumber).prefix(5)) }
+                                ),
+                                monospaced: true,
+                                keyboard: .numberPad
+                            )
+                        }
+
+                        Text(resolvedCommand)
+                            .font(AgFont.mono(12))
+                            .foregroundColor(AgPalette.textPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(AgPalette.surface))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AgPalette.border, lineWidth: 1))
+                    }
+                    .padding(16)
                 }
-                .frame(maxHeight: 200)
+                .scrollDismissesKeyboard(.interactively)
+
+                Divider()
+                    .overlay(AgPalette.border)
 
                 AgPrimaryButton(title: "确认执行", icon: "play.fill") {
+                    AgKeyboard.dismiss()
                     onConfirm(resolvedCommand)
                 }
                 .disabled(!validPort)
-
-                Spacer(minLength: 0)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(AgPalette.surface.ignoresSafeArea(edges: .bottom))
             }
-            .padding(16)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -347,6 +357,6 @@ private struct DrawerCommandConfirmSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(360), .medium])
+        .presentationDetents([.medium, .large])
     }
 }
