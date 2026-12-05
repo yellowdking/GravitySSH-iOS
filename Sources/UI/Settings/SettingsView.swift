@@ -61,7 +61,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = vm.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.0.0" }
+        if trimmed.isEmpty { return "v2.0.1" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
@@ -157,10 +157,12 @@ struct SettingsView: View {
                     Text("触控模式")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(AgPalette.textSecondary)
-                    HStack(spacing: 8) {
-                        ForEach(TouchCursorMode.allCases, id: \.self) { mode in
-                            AgChip(title: mode.label, selected: vm.touchMode == mode) {
-                                vm.setTouchMode(mode)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(TouchCursorMode.allCases, id: \.self) { mode in
+                                AgChip(title: mode.label, selected: vm.touchMode == mode) {
+                                    vm.setTouchMode(mode)
+                                }
                             }
                         }
                     }
@@ -170,10 +172,12 @@ struct SettingsView: View {
                     Text("灵敏度")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(AgPalette.textSecondary)
-                    HStack(spacing: 8) {
-                        ForEach(TouchSensitivity.allCases, id: \.self) { sens in
-                            AgChip(title: sens.label, selected: vm.touchSensitivity == sens) {
-                                vm.setTouchSensitivity(sens)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(TouchSensitivity.allCases, id: \.self) { sens in
+                                AgChip(title: sens.label, selected: vm.touchSensitivity == sens) {
+                                    vm.setTouchSensitivity(sens)
+                                }
                             }
                         }
                     }

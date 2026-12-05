@@ -94,7 +94,6 @@ struct SettingsSecurityCard: View {
                     await vm.setMasterPassword(current: current, newPassword: next)
                 }
             )
-            .presentationDetents([.medium])
         }
         .alert("清除全部主机指纹", isPresented: $confirmClearAllHosts) {
             Button("取消", role: .cancel) {}
@@ -202,41 +201,43 @@ private struct MasterPasswordSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                if hasExistingPassword {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if hasExistingPassword {
+                        AgTextField(
+                            label: "当前主密码",
+                            placeholder: "输入当前主密码",
+                            text: $currentPassword,
+                            isSecure: true
+                        )
+                    }
+
                     AgTextField(
-                        label: "当前主密码",
-                        placeholder: "输入当前主密码",
-                        text: $currentPassword,
+                        label: "新主密码",
+                        placeholder: hasExistingPassword ? "留空则移除主密码" : "输入新主密码",
+                        text: $newPassword,
                         isSecure: true
                     )
+
+                    AgTextField(
+                        label: "确认新主密码",
+                        placeholder: "再次输入新主密码",
+                        text: $confirmPassword,
+                        isSecure: true
+                    )
+
+                    if let errorText, !errorText.isEmpty {
+                        AgBanner(text: errorText, color: AgPalette.red)
+                    }
+
+                    AgPrimaryButton(title: "保存", isLoading: isSaving) {
+                        submit()
+                    }
+                    .padding(.top, 4)
                 }
-
-                AgTextField(
-                    label: "新主密码",
-                    placeholder: hasExistingPassword ? "留空则移除主密码" : "输入新主密码",
-                    text: $newPassword,
-                    isSecure: true
-                )
-
-                AgTextField(
-                    label: "确认新主密码",
-                    placeholder: "再次输入新主密码",
-                    text: $confirmPassword,
-                    isSecure: true
-                )
-
-                if let errorText, !errorText.isEmpty {
-                    AgBanner(text: errorText, color: AgPalette.red)
-                }
-
-                Spacer(minLength: 0)
-
-                AgPrimaryButton(title: "保存", isLoading: isSaving) {
-                    submit()
-                }
+                .padding(16)
             }
-            .padding(16)
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle(hasExistingPassword ? "修改主密码" : "设置主密码")
             .navigationBarTitleDisplayMode(.inline)
