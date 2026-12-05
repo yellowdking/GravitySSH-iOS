@@ -68,6 +68,7 @@ struct KeyImportSheet: View {
                 }
                 .padding(16)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("导入")
             .navigationBarTitleDisplayMode(.inline)
@@ -227,6 +228,7 @@ struct KeyDeploySheet: View {
                 }
                 .padding(16)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("部署密钥")
             .navigationBarTitleDisplayMode(.inline)
