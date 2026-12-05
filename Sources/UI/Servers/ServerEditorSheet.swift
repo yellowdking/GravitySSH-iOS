@@ -1,4 +1,6 @@
+import Combine
 import SwiftUI
+import UIKit
 
 enum ServerEditorTab: Int, CaseIterable, Hashable {
     case basic = 0
@@ -16,6 +18,7 @@ struct ServerEditorSheet: View {
     let hasSavedJumpPassword: Bool
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State private var draft: ServerSaveRequest
     @State private var selectedTab: ServerEditorTab = .basic
@@ -29,6 +32,7 @@ struct ServerEditorSheet: View {
     @State private var isSaving = false
     @State private var statusBanner: (ok: Bool, text: String)?
     @State private var showDiscardConfirm = false
+    @State private var keyboardVisible = false
 
     init(
         vm: AppViewModel,
@@ -74,7 +78,7 @@ struct ServerEditorSheet: View {
             VStack(spacing: 0) {
                 AgSegmentedPicker(selection: $selectedTab, options: tabOptions)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, verticalSizeClass == .compact && keyboardVisible ? 6 : 10)
                     .background(AgPalette.surface)
 
                 Divider()
@@ -117,11 +121,16 @@ struct ServerEditorSheet: View {
                             )
                         }
                     }
-                    .padding(14)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 14)
+                    .padding(.bottom, 22)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .background(AgPalette.bg)
 
-                bottomActionSection
+                if !(keyboardVisible && verticalSizeClass == .compact) || statusBanner != nil {
+                    bottomActionSection
+                }
             }
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle(isNew ? "新建主机" : "编辑主机")
@@ -133,6 +142,30 @@ struct ServerEditorSheet: View {
                     }
                     .foregroundColor(AgPalette.textSecondary)
                     .disabled(isSaving)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if keyboardVisible {
+                        Button("完成") {
+                            AgKeyboard.dismiss()
+                        }
+                        .foregroundColor(AgPalette.cyan)
+                    }
+                }
+            }
+            .onChange(of: selectedTab) { _ in
+                AgKeyboard.dismiss()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                guard let endFrame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                let overlap = max(0, UIScreen.main.bounds.height - endFrame.minY)
+                let nextVisible = overlap > 60
+                if keyboardVisible != nextVisible {
+                    keyboardVisible = nextVisible
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                if keyboardVisible {
+                    keyboardVisible = false
                 }
             }
             .interactiveDismissDisabled(hasUnsavedChanges || isSaving)
@@ -181,7 +214,7 @@ struct ServerEditorSheet: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
         }
-        .background(AgPalette.surface)
+        .background(AgPalette.surface.ignoresSafeArea(edges: .bottom))
     }
 
     private func clearBanner() {
@@ -210,6 +243,7 @@ struct ServerEditorSheet: View {
 
     private func runConnectionTest() {
         guard !isTesting, !isSaving else { return }
+        AgKeyboard.dismiss()
         guard let validated = buildValidatedRequest() else { return }
         isTesting = true
         statusBanner = nil
@@ -223,6 +257,7 @@ struct ServerEditorSheet: View {
 
     private func saveServer() {
         guard !isSaving else { return }
+        AgKeyboard.dismiss()
         guard let validated = buildValidatedRequest() else { return }
         isSaving = true
         statusBanner = nil
