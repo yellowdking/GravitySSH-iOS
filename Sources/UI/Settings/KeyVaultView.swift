@@ -52,14 +52,12 @@ struct KeyVaultView: View {
         }
         .sheet(isPresented: $showGenerateSheet) {
             KeyGenerateSheet(vm: vm)
-                .presentationDetents([.medium])
         }
         .sheet(isPresented: $showImportSheet) {
             KeyImportSheet(vm: vm)
         }
         .sheet(item: $renamingKey) { key in
             KeyRenameSheet(vm: vm, key: key)
-                .presentationDetents([.height(220)])
         }
         .sheet(item: $deployingKey) { key in
             KeyDeploySheet(vm: vm, key: key)
@@ -176,22 +174,24 @@ struct KeyRenameSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                AgTextField(label: "密钥名称", placeholder: "输入名称", text: $name)
-                AgPrimaryButton(title: "保存", isLoading: isSaving) {
-                    guard !trimmedName.isEmpty, !isSaving else { return }
-                    isSaving = true
-                    Task {
-                        let ok = await vm.renameKey(id: key.id, name: trimmedName)
-                        isSaving = false
-                        if ok { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AgTextField(label: "密钥名称", placeholder: "输入名称", text: $name)
+                    AgPrimaryButton(title: "保存", isLoading: isSaving) {
+                        guard !trimmedName.isEmpty, !isSaving else { return }
+                        isSaving = true
+                        Task {
+                            let ok = await vm.renameKey(id: key.id, name: trimmedName)
+                            isSaving = false
+                            if ok { dismiss() }
+                        }
                     }
+                    .disabled(trimmedName.isEmpty)
+                    .opacity(trimmedName.isEmpty && !isSaving ? 0.45 : 1.0)
                 }
-                .disabled(trimmedName.isEmpty)
-                .opacity(trimmedName.isEmpty && !isSaving ? 0.45 : 1.0)
-                Spacer(minLength: 0)
+                .padding(16)
             }
-            .padding(16)
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("重命名密钥")
             .navigationBarTitleDisplayMode(.inline)
@@ -201,7 +201,7 @@ struct KeyRenameSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(220)])
+        .presentationDetents([.height(250), .medium])
     }
 }
 
@@ -216,33 +216,39 @@ struct KeyGenerateSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                AgTextField(label: "密钥名称", placeholder: "输入名称（留空自动命名）", text: $name)
-                HStack(spacing: 8) {
-                    AgChip(title: "Ed25519", selected: algorithm == "ed25519") { algorithm = "ed25519" }
-                    AgChip(title: "RSA-4096", selected: algorithm == "rsa") { algorithm = "rsa" }
-                }
-                AgTextField(label: "私钥口令", placeholder: "可选", text: $passphrase, isSecure: true)
-                AgTextField(label: "公钥注释", placeholder: "可选", text: $comment, monospaced: true)
-                Spacer(minLength: 0)
-
-                AgPrimaryButton(title: "生成", isLoading: isGenerating) {
-                    guard !isGenerating else { return }
-                    isGenerating = true
-                    let resolvedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Task {
-                        let ok = await vm.generateKey(
-                            name: resolvedName,
-                            algorithm: algorithm,
-                            passphrase: passphrase,
-                            comment: comment.trimmingCharacters(in: .whitespacesAndNewlines)
-                        )
-                        isGenerating = false
-                        if ok { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AgTextField(label: "密钥名称", placeholder: "输入名称（留空自动命名）", text: $name)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            AgChip(title: "Ed25519", selected: algorithm == "ed25519") { algorithm = "ed25519" }
+                            AgChip(title: "RSA-4096", selected: algorithm == "rsa") { algorithm = "rsa" }
+                        }
                     }
+                    AgTextField(label: "私钥口令", placeholder: "可选", text: $passphrase, isSecure: true)
+                    AgTextField(label: "公钥注释", placeholder: "可选", text: $comment, monospaced: true)
+
+                    AgPrimaryButton(title: "生成", isLoading: isGenerating) {
+                        guard !isGenerating else { return }
+                        AgKeyboard.dismiss()
+                        isGenerating = true
+                        let resolvedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Task {
+                            let ok = await vm.generateKey(
+                                name: resolvedName,
+                                algorithm: algorithm,
+                                passphrase: passphrase,
+                                comment: comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                            )
+                            isGenerating = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    .padding(.top, 4)
                 }
+                .padding(16)
             }
-            .padding(16)
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("生成")
             .navigationBarTitleDisplayMode(.inline)
