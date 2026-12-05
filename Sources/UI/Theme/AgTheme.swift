@@ -113,3 +113,10 @@ enum AgHaptics {
         gen.notificationOccurred(type)
     }
 }
+
+enum AgKeyboard {
+    @MainActor
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
