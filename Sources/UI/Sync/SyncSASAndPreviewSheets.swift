@@ -10,56 +10,64 @@ struct SyncSASInputSheet: View {
     @State private var submitted = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(AgPalette.cyan)
-                    Text("输入 6 位安全码")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(AgPalette.textPrimary)
-                }
-                Spacer()
-                AgBadge(
-                    text: "剩余 \(attemptsRemaining) 次",
-                    color: attemptsRemaining <= 1 ? AgPalette.red : AgPalette.amber
-                )
-            }
-
-            if !errorMessage.isEmpty {
-                AgBanner(text: errorMessage, color: AgPalette.red)
-            }
-
-            AgTextField(
-                label: "",
-                placeholder: "000000",
-                text: Binding(
-                    get: { digits },
-                    set: { raw in
-                        let filtered = String(raw.filter(\.isNumber).prefix(6))
-                        digits = filtered
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.shield.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(AgPalette.cyan)
+                            Text("输入 6 位安全码")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(AgPalette.textPrimary)
+                        }
+                        Spacer()
+                        AgBadge(
+                            text: "剩余 \(attemptsRemaining) 次",
+                            color: attemptsRemaining <= 1 ? AgPalette.red : AgPalette.amber
+                        )
                     }
-                ),
-                monospaced: true,
-                keyboard: .numberPad
-            )
 
-            Spacer(minLength: 0)
+                    if !errorMessage.isEmpty {
+                        AgBanner(text: errorMessage, color: AgPalette.red)
+                    }
+
+                    AgTextField(
+                        label: "",
+                        placeholder: "000000",
+                        text: Binding(
+                            get: { digits },
+                            set: { raw in
+                                let filtered = String(raw.filter(\.isNumber).prefix(6))
+                                digits = filtered
+                            }
+                        ),
+                        monospaced: true,
+                        keyboard: .numberPad
+                    )
+                }
+                .padding(18)
+            }
+            .scrollDismissesKeyboard(.interactively)
 
             HStack(spacing: 10) {
                 AgSecondaryButton(title: "取消", tint: AgPalette.red) {
+                    AgKeyboard.dismiss()
                     onCancel()
                 }
                 AgPrimaryButton(title: "确认", isLoading: submitted) {
                     guard digits.count == 6, !submitted else { return }
+                    AgKeyboard.dismiss()
                     submitted = true
                     onSubmit(digits)
                 }
                 .disabled(digits.count != 6 || submitted)
             }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
+            .padding(.top, 8)
         }
-        .padding(18)
         .background(AgPalette.bg.ignoresSafeArea())
         .onChange(of: attemptsRemaining) { _ in
             digits = ""
@@ -88,36 +96,39 @@ struct SyncSASConfirmSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 8) {
-                Image(systemName: "shield.lefthalf.filled.badge.checkmark")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundColor(AgPalette.amber)
-                Text("核对安全码")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(AgPalette.textPrimary)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "shield.lefthalf.filled.badge.checkmark")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundColor(AgPalette.amber)
+                        Text("核对安全码")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(AgPalette.textPrimary)
+                    }
+
+                    Text(formattedSAS)
+                        .font(AgFont.mono(32, weight: .bold))
+                        .foregroundColor(AgPalette.cyan)
+                        .tracking(3)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(AgPalette.surface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(AgPalette.cyan.opacity(0.65), lineWidth: 1.5)
+                        )
+
+                    Text("请确认两端显示的 6 位安全码一致")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(AgPalette.textPrimary)
+                }
+                .padding(18)
             }
-
-            Text(formattedSAS)
-                .font(AgFont.mono(32, weight: .bold))
-                .foregroundColor(AgPalette.cyan)
-                .tracking(3)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(AgPalette.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(AgPalette.cyan.opacity(0.65), lineWidth: 1.5)
-                )
-
-            Text("请确认两端显示的 6 位安全码一致")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundColor(AgPalette.textPrimary)
-
-            Spacer(minLength: 0)
 
             HStack(spacing: 10) {
                 AgSecondaryButton(title: "拒绝", tint: AgPalette.red) {
@@ -146,8 +157,10 @@ struct SyncSASConfirmSheet: View {
                 .buttonStyle(.plain)
                 .disabled(responded)
             }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
+            .padding(.top, 8)
         }
-        .padding(18)
         .background(AgPalette.bg.ignoresSafeArea())
     }
 }
@@ -186,45 +199,52 @@ struct SyncPreviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    Text("来源：\(sourceDevice)")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(AgPalette.textPrimary)
-                    if !sourcePlatform.isEmpty {
-                        AgBadge(text: sourcePlatform, color: AgPalette.cyan)
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Text("来源：\(sourceDevice)")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(AgPalette.textPrimary)
+                            if !sourcePlatform.isEmpty {
+                                AgBadge(text: sourcePlatform, color: AgPalette.cyan)
+                            }
+                        }
+
+                        Text(countsSummary)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(AgPalette.cyan)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(AgPalette.surface)
+                            )
                     }
+                    .padding(18)
                 }
 
-                Text(countsSummary)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(AgPalette.cyan)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(AgPalette.surface)
-                    )
-
-                Spacer(minLength: 0)
-
-                AgPrimaryButton(title: "合并导入", isLoading: isApplying) {
-                    applyImport(mode: "merge")
-                }
-
-                HStack(spacing: 10) {
-                    AgSecondaryButton(title: "覆盖导入", tint: AgPalette.red) {
-                        confirmOverwrite = true
+                VStack(spacing: 10) {
+                    AgPrimaryButton(title: "合并导入", isLoading: isApplying) {
+                        applyImport(mode: "merge")
                     }
-                    .disabled(isApplying)
 
-                    AgSecondaryButton(title: "放弃", tint: AgPalette.textSecondary) {
-                        discard()
+                    HStack(spacing: 10) {
+                        AgSecondaryButton(title: "覆盖导入", tint: AgPalette.red) {
+                            confirmOverwrite = true
+                        }
+                        .disabled(isApplying)
+
+                        AgSecondaryButton(title: "放弃", tint: AgPalette.textSecondary) {
+                            discard()
+                        }
+                        .disabled(isApplying)
                     }
-                    .disabled(isApplying)
                 }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 16)
+                .padding(.top, 8)
             }
-            .padding(18)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("待导入配置")
             .navigationBarTitleDisplayMode(.inline)
