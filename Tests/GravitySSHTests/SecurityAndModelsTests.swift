@@ -21,7 +21,7 @@ final class SecurityAndModelsTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.0.0",
+            appVersion: "2.0.1",
             deviceKeyHex: deviceKeyHex
         )
         XCTAssertFalse(initState.locked)
