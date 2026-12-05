@@ -32,7 +32,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPad",
-            appVersion: "2.0.0",
+            appVersion: "2.0.1",
             deviceKeyHex: deviceKeyHex
         )
 
@@ -222,7 +222,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.0.0",
+            appVersion: "2.0.1",
             deviceKeyHex: String(repeating: "c7", count: 32)
         )
 
