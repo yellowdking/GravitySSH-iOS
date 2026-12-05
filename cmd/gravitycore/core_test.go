@@ -75,8 +75,8 @@ func TestCoreEngineVaultLifecycleLockUnlockResetAndBiometricLock(t *testing.T) {
 	if err := json.Unmarshal([]byte(initRaw), &initResp); err != nil || !initResp.OK {
 		t.Fatalf("Init failed: %s (err=%v)", initRaw, err)
 	}
-	if gotVer := eng.getAppVersion(); gotVer != "2.0.0" {
-		t.Fatalf("expected default getAppVersion() == 2.0.0, got %q", gotVer)
+	if gotVer := eng.getAppVersion(); gotVer != "2.0.1" {
+		t.Fatalf("expected default getAppVersion() == 2.0.1, got %q", gotVer)
 	}
 	if initResp.Data.Locked || initResp.Data.HasPassword {
 		t.Fatalf("expected fresh vault unlocked without password, got %+v", initResp.Data)
@@ -148,7 +148,7 @@ func TestCoreEngineSyncOverviewShortcutsAutocompleteAndSSHCache(t *testing.T) {
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "2.0.0", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "2.0.1", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
@@ -251,7 +251,7 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "2.0.0", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "2.0.1", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
