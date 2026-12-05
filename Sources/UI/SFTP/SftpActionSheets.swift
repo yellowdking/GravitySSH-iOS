@@ -172,30 +172,27 @@ struct SftpNameInputSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                AgTextField(
-                    label: label,
-                    placeholder: "输入名称",
-                    text: $text,
-                    monospaced: true,
-                    keyboard: .asciiCapable
-                )
-                .onChange(of: text) { _ in
-                    errorText = nil
-                }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AgTextField(
+                        label: label,
+                        placeholder: "输入名称",
+                        text: $text,
+                        monospaced: true,
+                        keyboard: .asciiCapable
+                    )
+                    .onChange(of: text) { _ in errorText = nil }
 
-                if let msg = validationError ?? errorText {
-                    AgBanner(text: msg, color: AgPalette.red)
-                }
+                    if let msg = validationError ?? errorText {
+                        AgBanner(text: msg, color: AgPalette.red)
+                    }
 
-                AgPrimaryButton(title: confirmTitle, isLoading: isSaving) {
-                    submit()
+                    AgPrimaryButton(title: confirmTitle, isLoading: isSaving) { submit() }
+                        .disabled(trimmed.isEmpty || validationError != nil)
                 }
-                .disabled(trimmed.isEmpty || validationError != nil)
-
-                Spacer()
+                .padding(16)
             }
-            .padding(16)
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -207,7 +204,7 @@ struct SftpNameInputSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(260)])
+        .presentationDetents([.height(280), .medium])
     }
 
     private func submit() {
@@ -257,45 +254,44 @@ struct SftpChmodSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                AgTextField(
-                    label: "八进制权限",
-                    placeholder: "0755",
-                    text: Binding(
-                        get: { octalText },
-                        set: { raw in
-                            octalText = String(raw.filter { $0 >= "0" && $0 <= "7" }.prefix(4))
-                            errorText = nil
-                        }
-                    ),
-                    monospaced: true,
-                    keyboard: .numberPad
-                )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AgTextField(
+                        label: "八进制权限",
+                        placeholder: "0755",
+                        text: Binding(
+                            get: { octalText },
+                            set: { raw in
+                                octalText = String(raw.filter { $0 >= "0" && $0 <= "7" }.prefix(4))
+                                errorText = nil
+                            }
+                        ),
+                        monospaced: true,
+                        keyboard: .numberPad
+                    )
 
-                HStack(spacing: 8) {
-                    ForEach(presets, id: \.self) { code in
-                        AgChip(title: code, selected: octalText == code) {
-                            octalText = code
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(presets, id: \.self) { code in
+                                AgChip(title: code, selected: octalText == code) { octalText = code }
+                            }
                         }
                     }
-                }
 
-                if let errorText {
-                    AgBanner(text: errorText, color: AgPalette.red)
-                }
+                    if let errorText {
+                        AgBanner(text: errorText, color: AgPalette.red)
+                    }
 
-                AgPrimaryButton(title: "保存权限", isLoading: isBusy) {
-                    applyOctal()
-                }
-                .disabled(!isValidOctal)
+                    AgPrimaryButton(title: "保存权限", isLoading: isBusy) { applyOctal() }
+                        .disabled(!isValidOctal)
 
-                AgSecondaryButton(title: "对齐同级权限", icon: "wand.and.stars", tint: AgPalette.cyan, isLoading: isBusy) {
-                    alignPermissions()
+                    AgSecondaryButton(title: "对齐同级权限", icon: "wand.and.stars", tint: AgPalette.cyan, isLoading: isBusy) {
+                        alignPermissions()
+                    }
                 }
-
-                Spacer()
+                .padding(16)
             }
-            .padding(16)
+            .scrollDismissesKeyboard(.interactively)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("权限 · \(entry.name)")
             .navigationBarTitleDisplayMode(.inline)
@@ -307,7 +303,7 @@ struct SftpChmodSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(330)])
+        .presentationDetents([.height(390), .medium, .large])
     }
 
     private func applyOctal() {
@@ -352,33 +348,33 @@ struct SftpCompressSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                AgSegmentedPicker(
-                    selection: $format,
-                    options: [("tar.gz", "tar.gz"), ("zip", "zip")]
-                )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AgSegmentedPicker(
+                        selection: $format,
+                        options: [("tar.gz", "tar.gz"), ("zip", "zip")]
+                    )
 
-                if let errorText {
-                    AgBanner(text: errorText, color: AgPalette.red)
-                }
+                    if let errorText {
+                        AgBanner(text: errorText, color: AgPalette.red)
+                    }
 
-                AgPrimaryButton(title: "开始打包", icon: "archivebox.fill", isLoading: isBusy) {
-                    isBusy = true
-                    errorText = nil
-                    Task {
-                        do {
-                            try await onCompress(format)
-                            dismiss()
-                        } catch {
-                            errorText = error.localizedDescription
+                    AgPrimaryButton(title: "开始打包", icon: "archivebox.fill", isLoading: isBusy) {
+                        isBusy = true
+                        errorText = nil
+                        Task {
+                            do {
+                                try await onCompress(format)
+                                dismiss()
+                            } catch {
+                                errorText = error.localizedDescription
+                            }
+                            isBusy = false
                         }
-                        isBusy = false
                     }
                 }
-
-                Spacer()
+                .padding(16)
             }
-            .padding(16)
             .background(AgPalette.bg.ignoresSafeArea())
             .navigationTitle("打包压缩 · \(entry.name)")
             .navigationBarTitleDisplayMode(.inline)
@@ -390,7 +386,7 @@ struct SftpCompressSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(240)])
+        .presentationDetents([.height(260), .medium])
     }
 }
 
