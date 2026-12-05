@@ -51,20 +51,22 @@ struct ServerBasicTabView: View {
             )
 
             ServerSectionLabel("颜色标识")
-            HStack(spacing: 12) {
-                ForEach(AgPalette.serverColorSwatches, id: \.self) { hex in
-                    let selected = draft.color.caseInsensitiveCompare(hex) == .orderedSame
-                    Button {
-                        AgHaptics.selectionTick()
-                        draft.color = hex
-                        onFieldChanged()
-                    } label: {
-                        Circle()
-                            .fill(AgPalette.colorFromHex(hex))
-                            .frame(width: 28, height: 28)
-                            .overlay(Circle().strokeBorder(selected ? Color.white : Color.clear, lineWidth: 2.5))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(AgPalette.serverColorSwatches, id: \.self) { hex in
+                        let selected = draft.color.caseInsensitiveCompare(hex) == .orderedSame
+                        Button {
+                            AgHaptics.selectionTick()
+                            draft.color = hex
+                            onFieldChanged()
+                        } label: {
+                            Circle()
+                                .fill(AgPalette.colorFromHex(hex))
+                                .frame(width: 28, height: 28)
+                                .overlay(Circle().strokeBorder(selected ? Color.white : Color.clear, lineWidth: 2.5))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -133,11 +135,13 @@ struct ServerProxyTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             ServerSectionLabel("代理类型")
-            HStack(spacing: 8) {
-                ForEach(proxyChoices, id: \.0) { item in
-                    AgChip(title: item.1, selected: draft.proxy.type == item.0) {
-                        draft.proxy.type = item.0
-                        onFieldChanged()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(proxyChoices, id: \.0) { item in
+                        AgChip(title: item.1, selected: draft.proxy.type == item.0) {
+                            draft.proxy.type = item.0
+                            onFieldChanged()
+                        }
                     }
                 }
             }
@@ -221,11 +225,13 @@ struct ServerJumpTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             ServerSectionLabel("跳板模式")
-            HStack(spacing: 8) {
-                ForEach(jumpChoices, id: \.0) { item in
-                    AgChip(title: item.1, selected: draft.jumpHost.mode == item.0) {
-                        draft.jumpHost.mode = item.0
-                        onFieldChanged()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(jumpChoices, id: \.0) { item in
+                        AgChip(title: item.1, selected: draft.jumpHost.mode == item.0) {
+                            draft.jumpHost.mode = item.0
+                            onFieldChanged()
+                        }
                     }
                 }
             }
