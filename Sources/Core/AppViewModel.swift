@@ -95,7 +95,7 @@ final class AppViewModel: ObservableObject {
         self.touchSensitivity = TouchSensitivity(rawValue: defaults.string(forKey: kTouchSensitivity) ?? "standard") ?? .standard
         self.touchInertiaEnabled = (defaults.object(forKey: kTouchInertia) as? Bool) ?? true
         let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "2.0.2"
+        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "2.0.3"
         refreshBiometricCapability()
     }
 
@@ -343,7 +343,7 @@ final class AppViewModel: ObservableObject {
         pendingSyncPreview = nil
         pendingInboxItemForPreview = nil
         syncInboxSeq &+= 1
-        syncInbox.removeAll()
+        syncInbox.removeAll(); syncOverview = SyncOverview(); syncPingInfo = nil
         servers.removeAll(); sshKeys.removeAll(); shortcuts.removeAll(); templates.removeAll(); history.removeAll()
         lockState.locked = true
         syncIdleTimerState()
