@@ -1,56 +1,14 @@
 import Foundation
 
-private struct SFTPPathPayload: Codable, Sendable {
-    let sessionId: String
-    let remotePath: String
-}
-
-private struct SFTPRenamePayload: Codable, Sendable {
-    let sessionId: String
-    let oldPath: String
-    let newPath: String
-}
-
-private struct SFTPChmodPayload: Codable, Sendable {
-    let sessionId: String
-    let remotePath: String
-    let modeOctal: String
-}
-
-private struct SFTPWriteTextPayload: Codable, Sendable {
-    let sessionId: String
-    let remotePath: String
-    let content: String
-}
-
-private struct SFTPUploadPayload: Codable, Sendable {
-    let sessionId: String
-    let localPaths: [String]
-    let remoteDir: String
-}
-
-private struct SFTPDownloadPayload: Codable, Sendable {
-    let sessionId: String
-    let remotePath: String
-    let localDestPath: String
-}
-
-private struct SFTPCompressPayload: Codable, Sendable {
-    let sessionId: String
-    let remoteDir: String
-    let names: [String]
-    let format: String
-}
-
-private struct SyncStartFlowPayload: Codable, Sendable {
-    let mode: Int
-    let includeRelay: Bool
-}
-
-private struct SyncSASConfirmPayload: Codable, Sendable {
-    let sessionId: String
-    let approved: Bool
-}
+private struct SFTPPathPayload: Codable, Sendable { let sessionId: String; let remotePath: String }
+private struct SFTPRenamePayload: Codable, Sendable { let sessionId: String; let oldPath: String; let newPath: String }
+private struct SFTPChmodPayload: Codable, Sendable { let sessionId: String; let remotePath: String; let modeOctal: String }
+private struct SFTPWriteTextPayload: Codable, Sendable { let sessionId: String; let remotePath: String; let content: String }
+private struct SFTPUploadPayload: Codable, Sendable { let sessionId: String; let localPaths: [String]; let remoteDir: String }
+private struct SFTPDownloadPayload: Codable, Sendable { let sessionId: String; let remotePath: String; let localDestPath: String }
+private struct SFTPCompressPayload: Codable, Sendable { let sessionId: String; let remoteDir: String; let names: [String]; let format: String }
+private struct SyncStartFlowPayload: Codable, Sendable { let mode: Int; let includeRelay: Bool }
+private struct SyncSASConfirmPayload: Codable, Sendable { let sessionId: String; let approved: Bool }
 
 extension AppViewModel {
     // MARK: - SFTP
@@ -189,19 +147,21 @@ extension AppViewModel {
 
     func refreshSync() async {
         let seq = syncInboxSeq
-        if let ov: SyncOverview = try? await core.callEmpty("getSyncOverview") {
+        let epoch = loadEpoch
+        if let ov: SyncOverview = try? await core.callEmpty("getSyncOverview"), !lockState.locked, loadEpoch == epoch {
             syncOverview = ov
         }
         if let inbox: [SyncInboxItem] = try? await core.callEmpty("listSyncInbox"),
-           !lockState.locked, syncInboxSeq == seq {
+           !lockState.locked, loadEpoch == epoch, syncInboxSeq == seq {
             syncInbox = inbox
         }
     }
 
     func refreshSyncInboxQuietly() async {
         let seq = syncInboxSeq
+        let epoch = loadEpoch
         if let inbox: [SyncInboxItem] = try? await core.callEmpty("listSyncInbox"),
-           !lockState.locked, syncInboxSeq == seq {
+           !lockState.locked, loadEpoch == epoch, syncInboxSeq == seq {
             syncInbox = inbox
         }
     }
@@ -235,7 +195,7 @@ extension AppViewModel {
             syncInboxSeq &+= 1
             syncInbox = []
             await refreshSync()
-            showToast("已恢复默认官方中继")
+            showToast("已恢复官方默认中继")
         } catch {
             showToast(error.localizedDescription, isError: true)
         }
