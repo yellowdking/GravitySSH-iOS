@@ -15,6 +15,16 @@ import (
 
 // ListInbox lists Phase-1 Manifest summaries in this device's Mode B mailbox without downloading blobs.
 func (m *Manager) ListInbox(ctx context.Context, store *vault.Store) ([]models.SyncInboxItem, error) {
+	if store == nil || store.IsLocked() {
+		return nil, errors.New("保险库已锁定，请先解锁")
+	}
+	_, mode, rErr := ResolveActiveRelay(store.SyncKeyStore())
+	if rErr != nil {
+		return nil, FormatSyncError(rErr)
+	}
+	if mode == "disabled" {
+		return []models.SyncInboxItem{}, nil
+	}
 	cli, _, _, err := m.getOrCreateClient(store)
 	if err != nil {
 		return nil, FormatSyncError(err)
@@ -89,6 +99,22 @@ func (m *Manager) StartWatchInbox(ctx context.Context, store *vault.Store) error
 	m.watchStore = store
 	m.watchParentCtx = ctx
 	m.watchMu.Unlock()
+
+	prof, mode, rErr := ResolveActiveRelay(store.SyncKeyStore())
+	if rErr != nil {
+		return FormatSyncError(rErr)
+	}
+	if mode == "disabled" || prof == nil {
+		m.watchMu.Lock()
+		cancel := m.watchCancel
+		m.watchSeq++
+		m.watchCancel = nil
+		m.watchMu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		return nil
+	}
 
 	cli, _, _, err := m.getOrCreateClient(store)
 	if err != nil {
@@ -297,13 +323,42 @@ func (m *Manager) DismissInboxItem(ctx context.Context, store *vault.Store, item
 
 // RevokeDevice performs 2-phase single-device revocation on VaultSyncKeyStore and the active relay.
 func (m *Manager) RevokeDevice(ctx context.Context, store *vault.Store, deviceID string) error {
+	if store == nil || store.IsLocked() {
+		return errors.New("保险库已锁定，请先解锁")
+	}
+	id := strings.ToLower(strings.TrimSpace(deviceID))
+	if id == "" {
+		return errors.New("设备 ID 不能为空")
+	}
+	ks := store.SyncKeyStore()
+	_, mode, rErr := ResolveActiveRelay(ks)
+	if rErr != nil {
+		return FormatSyncError(rErr)
+	}
+	if mode == "disabled" {
+		card, err := ks.GetDevice(id)
+		if err != nil {
+			return FormatSyncError(err)
+		}
+		if card == nil {
+			return nil
+		}
+		if strings.TrimSpace(card.InboundTokenID) != "" {
+			_ = ks.AddPendingTokenDelete(card.InboundTokenID)
+			card.Revoked = true
+			card.PendingTokenDelete = true
+			card.OutboundDepositToken = ""
+			return FormatSyncError(ks.PutDevice(*card))
+		}
+		return FormatSyncError(ks.DeleteDevice(id))
+	}
 	cli, _, _, err := m.getOrCreateClient(store)
 	if err != nil {
 		return FormatSyncError(err)
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, defaultControlTimeout)
 	defer cancel()
-	if err := cli.RevokeDevice(reqCtx, strings.TrimSpace(deviceID)); err != nil {
+	if err := cli.RevokeDevice(reqCtx, id); err != nil {
 		return FormatSyncError(err)
 	}
 	return nil

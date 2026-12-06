@@ -201,10 +201,17 @@ func (m *Manager) newSDKClient(store *vault.Store, prof *envelope.RelayProfile) 
 }
 
 func (m *Manager) getOrCreateClient(store *vault.Store) (*client.Client, *envelope.RelayProfile, string, error) {
+	if store == nil || store.IsLocked() {
+		return nil, nil, "", errors.New("保险库已锁定，请先解锁")
+	}
 	ks := store.SyncKeyStore()
 	prof, mode, err := ResolveActiveRelay(ks)
 	if err != nil {
 		return nil, nil, "", err
+	}
+	if mode == "disabled" || prof == nil {
+		m.resetActiveClient()
+		return nil, nil, "disabled", errRelayDisabled
 	}
 	label, err := m.effectiveLocalLabel(ks)
 	if err != nil {
@@ -340,13 +347,37 @@ func toSyncPairedDevice(c envelope.DeviceCard) models.SyncPairedDevice {
 	}
 }
 
-// GetOverview returns local device ID/label, active relay status (secret-redacted), and paired devices.
-func (m *Manager) GetOverview(store *vault.Store) (models.SyncOverview, error) {
+// GetRelayStatus returns the secret-redacted active SyncRelayStatus without performing any network calls.
+func (m *Manager) GetRelayStatus(store *vault.Store) (models.SyncRelayStatus, error) {
+	if store == nil || store.IsLocked() {
+		return models.SyncRelayStatus{}, errors.New("保险库已锁定，请先解锁")
+	}
 	ks := store.SyncKeyStore()
 	prof, mode, err := ResolveActiveRelay(ks)
 	if err != nil {
-		return models.SyncOverview{}, FormatSyncError(err)
+		return models.SyncRelayStatus{}, FormatSyncError(err)
 	}
+	unlocked, err := ks.IsOfficialRelayUnlocked()
+	if err != nil {
+		return models.SyncRelayStatus{}, FormatSyncError(err)
+	}
+	if mode == "disabled" || prof == nil {
+		return models.SyncRelayStatus{
+			Mode:             "disabled",
+			OfficialUnlocked: false,
+		}, nil
+	}
+	ch := m.getCertHealth(prof.RelayID)
+	return BuildRelayStatus(prof, mode, unlocked, ch.expiresAt, ch.rotateRecommended), nil
+}
+
+// GetOverview returns local device ID/label, active relay status (secret-redacted), and paired devices.
+func (m *Manager) GetOverview(store *vault.Store) (models.SyncOverview, error) {
+	relayStatus, err := m.GetRelayStatus(store)
+	if err != nil {
+		return models.SyncOverview{}, err
+	}
+	ks := store.SyncKeyStore()
 	seed, err := ks.LoadOrCreateMasterSeed()
 	if err != nil {
 		return models.SyncOverview{}, FormatSyncError(err)
@@ -371,11 +402,10 @@ func (m *Manager) GetOverview(store *vault.Store) (models.SyncOverview, error) {
 	for _, c := range cards {
 		devices = append(devices, toSyncPairedDevice(c))
 	}
-	ch := m.getCertHealth(prof.RelayID)
 	return models.SyncOverview{
 		LocalDeviceID:    deviceID,
 		LocalDeviceLabel: label,
-		Relay:            BuildRelayStatus(prof, mode, ch.expiresAt, ch.rotateRecommended),
+		Relay:            relayStatus,
 		PairedDevices:    devices,
 	}, nil
 }
@@ -410,17 +440,30 @@ func normalizeSyncInput(raw string) string {
 	return trimmed
 }
 
-// SetCustomRelay validates and persists a custom synctool://relay URI (or resets to default when rawURI == "").
+// SetCustomRelay validates and persists a custom synctool://relay URI (or clears it when rawURI == "").
 func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.SyncRelayStatus, error) {
+	if store == nil || store.IsLocked() {
+		return models.SyncRelayStatus{}, errors.New("保险库已锁定，请先解锁")
+	}
 	ks := store.SyncKeyStore()
 	trimmed := normalizeSyncInput(rawURI)
 	if trimmed == "" {
 		if err := ks.SetCustomRelay(nil); err != nil {
 			return models.SyncRelayStatus{}, FormatSyncError(err)
 		}
+		unlocked, err := ks.IsOfficialRelayUnlocked()
+		if err != nil {
+			return models.SyncRelayStatus{}, FormatSyncError(err)
+		}
 		wasDesired, parentCtx := m.pauseWatchForRestart(store)
 		m.cancelAllFlows("已切换同步中继，操作已取消")
 		m.resetActiveClient()
+		if !unlocked {
+			return models.SyncRelayStatus{
+				Mode:             "disabled",
+				OfficialUnlocked: false,
+			}, nil
+		}
 		def, err := BuiltInRelayProfile()
 		if err != nil {
 			return models.SyncRelayStatus{}, FormatSyncError(err)
@@ -429,7 +472,7 @@ func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.Sync
 			_ = m.StartWatchInbox(parentCtx, store)
 		}
 		ch := m.getCertHealth(def.RelayID)
-		return BuildRelayStatus(def, "default", ch.expiresAt, ch.rotateRecommended), nil
+		return BuildRelayStatus(def, "default", true, ch.expiresAt, ch.rotateRecommended), nil
 	}
 
 	prof, err := envelope.ParseRelayURI(trimmed)
@@ -439,6 +482,7 @@ func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.Sync
 	if err := ks.SetCustomRelay(prof); err != nil {
 		return models.SyncRelayStatus{}, FormatSyncError(err)
 	}
+	unlocked, _ := ks.IsOfficialRelayUnlocked()
 	wasDesired, parentCtx := m.pauseWatchForRestart(store)
 	m.cancelAllFlows("已切换同步中继，操作已取消")
 	m.resetActiveClient()
@@ -446,7 +490,37 @@ func (m *Manager) SetCustomRelay(store *vault.Store, rawURI string) (models.Sync
 		_ = m.StartWatchInbox(parentCtx, store)
 	}
 	ch := m.getCertHealth(prof.RelayID)
-	return BuildRelayStatus(prof, "custom", ch.expiresAt, ch.rotateRecommended), nil
+	return BuildRelayStatus(prof, "custom", unlocked, ch.expiresAt, ch.rotateRecommended), nil
+}
+
+// UnlockOfficialRelay verifies the unlock code in constant time against SHA-256, persists OfficialRelayUnlocked=true,
+// clears any custom relay so official relay activates immediately, and restarts WatchInbox if desired.
+func (m *Manager) UnlockOfficialRelay(store *vault.Store, code string) (models.SyncRelayStatus, error) {
+	if store == nil || store.IsLocked() {
+		return models.SyncRelayStatus{}, errors.New("保险库已锁定，请先解锁")
+	}
+	if !verifyOfficialRelayUnlockCode(code) {
+		return models.SyncRelayStatus{}, errInvalidUnlockCode
+	}
+	ks := store.SyncKeyStore()
+	if err := ks.SetOfficialRelayUnlocked(true); err != nil {
+		return models.SyncRelayStatus{}, FormatSyncError(err)
+	}
+	if err := ks.SetCustomRelay(nil); err != nil {
+		return models.SyncRelayStatus{}, FormatSyncError(err)
+	}
+	wasDesired, parentCtx := m.pauseWatchForRestart(store)
+	m.cancelAllFlows("已切换同步中继，操作已取消")
+	m.resetActiveClient()
+	def, err := BuiltInRelayProfile()
+	if err != nil {
+		return models.SyncRelayStatus{}, FormatSyncError(err)
+	}
+	if wasDesired && parentCtx != nil && parentCtx.Err() == nil && !store.IsLocked() {
+		_ = m.StartWatchInbox(parentCtx, store)
+	}
+	ch := m.getCertHealth(def.RelayID)
+	return BuildRelayStatus(def, "default", true, ch.expiresAt, ch.rotateRecommended), nil
 }
 
 // TestRelay probes connectivity, capabilities, RTT, clock skew, and TLS cert expiration on rawURI (or active relay if empty).
@@ -464,9 +538,13 @@ func (m *Manager) TestRelay(ctx context.Context, store *vault.Store, rawURI stri
 		if store == nil || store.IsLocked() {
 			return models.SyncPingInfo{}, errors.New("保险库已锁定，请先解锁")
 		}
-		prof, _, err = ResolveActiveRelay(store.SyncKeyStore())
+		var mode string
+		prof, mode, err = ResolveActiveRelay(store.SyncKeyStore())
 		if err != nil {
 			return models.SyncPingInfo{}, FormatSyncError(err)
+		}
+		if mode == "disabled" || prof == nil {
+			return models.SyncPingInfo{}, errRelayDisabled
 		}
 	}
 
