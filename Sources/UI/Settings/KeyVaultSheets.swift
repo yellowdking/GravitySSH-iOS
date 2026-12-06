@@ -43,7 +43,7 @@ struct KeyImportSheet: View {
                         }
                     }
 
-                    AgTextField(label: "密钥名称", placeholder: "输入名称（留空自动命名）", text: $name)
+                    AgTextField(label: "密钥名称", placeholder: "留空自动命名", text: $name)
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("私钥内容")
@@ -100,6 +100,7 @@ struct KeyImportSheet: View {
             vm.showToast("私钥文件超过 256 KB 上限", isError: true)
             return
         }
+        AgKeyboard.dismiss()
         isImporting = true
         let resolvedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
@@ -195,7 +196,7 @@ struct KeyDeploySheet: View {
                         if changePort {
                             AgTextField(
                                 label: "",
-                                placeholder: "端口 (1-65535)",
+                                placeholder: "1-65535",
                                 text: Binding(
                                     get: { portText },
                                     set: { raw in
@@ -210,6 +211,7 @@ struct KeyDeploySheet: View {
 
                         AgPrimaryButton(title: "部署", isLoading: isDeploying) {
                             guard canDeploy, !isDeploying else { return }
+                            AgKeyboard.dismiss()
                             let targetPort = changePort ? (parsedPort ?? 0) : 0
                             isDeploying = true
                             Task {
