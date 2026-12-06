@@ -21,7 +21,7 @@ import (
 
 const (
 	iosMemoryLimitBytes = 256 << 20 // 256 MiB
-	defaultAppVersion   = "2.0.3"
+	defaultAppVersion   = "2.0.4"
 )
 
 var (
