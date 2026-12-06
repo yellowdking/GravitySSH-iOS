@@ -2,6 +2,7 @@ import Foundation
 
 struct SyncRelayStatus: Codable, Equatable, Hashable, Sendable {
     var mode: String
+    var officialUnlocked: Bool
     var endpoint: String
     var redactedUri: String
     var relayId: String
@@ -15,22 +16,24 @@ struct SyncRelayStatus: Codable, Equatable, Hashable, Sendable {
     }
 
     init(
-        mode: String = "default", endpoint: String = "", redactedUri: String = "",
-        relayId: String = "", tlsMode: String = "", spkiPinShort: String = "",
-        certExpiresAt: String = "", certRotateRecommended: Bool = false
+        mode: String = "disabled", officialUnlocked: Bool = false, endpoint: String = "",
+        redactedUri: String = "", relayId: String = "", tlsMode: String = "",
+        spkiPinShort: String = "", certExpiresAt: String = "", certRotateRecommended: Bool = false
     ) {
-        self.mode = mode; self.endpoint = endpoint; self.redactedUri = redactedUri
+        self.mode = mode; self.officialUnlocked = officialUnlocked
+        self.endpoint = endpoint; self.redactedUri = redactedUri
         self.relayId = relayId; self.tlsMode = tlsMode; self.spkiPinShort = spkiPinShort
         self.certExpiresAt = certExpiresAt; self.certRotateRecommended = certRotateRecommended
     }
 
     enum CodingKeys: String, CodingKey {
-        case mode, endpoint, redactedUri, relayId, tlsMode, spkiPinShort, certExpiresAt, certRotateRecommended
+        case mode, officialUnlocked, endpoint, redactedUri, relayId, tlsMode, spkiPinShort, certExpiresAt, certRotateRecommended
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        mode = c.decodeString(.mode, default: "default")
+        mode = c.decodeString(.mode, default: "disabled")
+        officialUnlocked = c.decodeBool(.officialUnlocked, default: false)
         endpoint = c.decodeString(.endpoint)
         redactedUri = c.decodeString(.redactedUri)
         relayId = c.decodeString(.relayId)
@@ -367,5 +370,34 @@ enum SyncInputNormalizer {
             out.unicodeScalars.append(scalar)
         }
         return out
+    }
+}
+
+struct RelayUnlockTapCounter: Equatable, Sendable {
+    private(set) var count: Int = 0
+    private(set) var lastTapAt: TimeInterval? = nil
+
+    mutating func reset() {
+        count = 0
+        lastTapAt = nil
+    }
+
+    mutating func registerTap(
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        window: TimeInterval = 3.0,
+        target: Int = 7
+    ) -> Bool {
+        let threshold = max(1, target)
+        if let prev = lastTapAt, now >= prev, (now - prev) <= window {
+            count += 1
+        } else {
+            count = 1
+        }
+        lastTapAt = now
+        if count >= threshold {
+            reset()
+            return true
+        }
+        return false
     }
 }
