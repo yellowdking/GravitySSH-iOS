@@ -70,11 +70,18 @@ func (m *Manager) SetSuspended(suspended bool) {
 	m.mu.RUnlock()
 
 	for _, sess := range active {
-		m.bgWg.Add(1)
-		go func(s *sessionState) {
-			defer m.bgWg.Done()
-			m.probeOnResume(s, seq)
-		}(sess)
+		sess.mu.Lock()
+		canProbe := !sess.closed && !sess.userClosed
+		if canProbe {
+			sess.bgWg.Add(1)
+		}
+		sess.mu.Unlock()
+		if canProbe {
+			go func(s *sessionState) {
+				defer s.bgWg.Done()
+				m.probeOnResume(s, seq)
+			}(sess)
+		}
 	}
 }
 
