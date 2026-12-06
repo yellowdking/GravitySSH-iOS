@@ -19,7 +19,7 @@ func (s *Store) saveLocked() error {
 		return errVaultLocked
 	}
 	if s.hasPassword && (len(s.pwSalt) == 0 || len(s.pwKey) == 0) {
-		return errors.New("加密密钥状态异常，请重新解锁配置文件")
+		return errors.New("密钥状态异常，请重新解锁保险库")
 	}
 	if s.data.Version < vaultSchemaVersion {
 		s.data.Version = vaultSchemaVersion
