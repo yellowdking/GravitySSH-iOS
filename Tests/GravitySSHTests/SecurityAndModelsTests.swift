@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UIKit
 import XCTest
 @testable import GravitySSH
 
@@ -21,7 +22,7 @@ final class SecurityAndModelsTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.0.1",
+            appVersion: "2.0.2",
             deviceKeyHex: deviceKeyHex
         )
         XCTAssertFalse(initState.locked)
@@ -129,7 +130,7 @@ final class SecurityAndModelsTests: XCTestCase {
             endpoint: "https://198.51.100.10:54843#k=SECRET_KEY_MATERIAL",
             redactedUri: "synctool://relay?h=198.51.100.10:54843"
         )
-        XCTAssertEqual(RelayDisplayFormatter.summary(for: defaultRelay), "默认官方中继")
+        XCTAssertEqual(RelayDisplayFormatter.summary(for: defaultRelay), "官方默认中继")
 
         let customURLRelay = SyncRelayStatus(
             mode: "custom",
@@ -255,5 +256,22 @@ final class SecurityAndModelsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(SSHCacheInfo.self, from: Data(jsonContractShape.utf8))
         XCTAssertEqual(decoded.count, 4)
         XCTAssertEqual(decoded.entries.count, 2)
+    }
+
+    @MainActor
+    func testSyncFormattersCachedDateParsingAndKeyboardOverlapFallback() {
+        XCTAssertEqual(SyncFormatters.shortEpoch(0), "--")
+        XCTAssertNotEqual(SyncFormatters.shortEpoch(1_735_689_600), "--")
+        XCTAssertEqual(
+            SyncFormatters.shortEpoch(1_735_689_600),
+            SyncFormatters.shortEpoch(1_735_689_600_000)
+        )
+        XCTAssertNotNil(SyncFormatters.parseISODate("2026-12-06T08:00:00Z"))
+        XCTAssertNotNil(SyncFormatters.parseISODate("2026-12-06T08:00:00.125Z"))
+        XCTAssertNil(SyncFormatters.parseISODate(""))
+        XCTAssertNil(SyncFormatters.parseISODate("not-a-date"))
+
+        let emptyNote = Notification(name: UIResponder.keyboardWillChangeFrameNotification)
+        XCTAssertEqual(AgKeyboard.overlapHeight(for: emptyNote), 0)
     }
 }
