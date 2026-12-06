@@ -15,6 +15,12 @@ func TestLiveRelayE2EOneshotQRAndSASAndPairedSpoolWatchAckRevoke(t *testing.T) {
 
 	alice := newTestPeer(t, "Alice-PC")
 	bob := newTestPeer(t, "Bob-Laptop")
+	if _, err := alice.mgr.UnlockOfficialRelay(alice.store, "1001xxbox"); err != nil {
+		t.Fatalf("unlock Alice official relay: %v", err)
+	}
+	if _, err := bob.mgr.UnlockOfficialRelay(bob.store, "1001xxbox"); err != nil {
+		t.Fatalf("unlock Bob official relay: %v", err)
+	}
 	keyMeta := seedVaultSample(t, alice.store)
 
 	// Ping check & secret redaction verification
@@ -189,6 +195,12 @@ func TestLiveRelaySpoolOffSuggestPipeAndDirectPipeTransfer(t *testing.T) {
 
 	alice := newTestPeer(t, "Alice-NoSpool")
 	bob := newTestPeer(t, "Bob-NoSpool")
+	if _, err := alice.mgr.UnlockOfficialRelay(alice.store, "1001xxbox"); err != nil {
+		t.Fatalf("unlock Alice official relay: %v", err)
+	}
+	if _, err := bob.mgr.UnlockOfficialRelay(bob.store, "1001xxbox"); err != nil {
+		t.Fatalf("unlock Bob official relay: %v", err)
+	}
 	seedVaultSample(t, alice.store)
 	ctx := context.Background()
 
