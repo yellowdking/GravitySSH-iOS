@@ -19,9 +19,19 @@ import (
 	"github.com/yellowdking/GravitySSH-iOS/internal/vault"
 )
 
-const iosMemoryLimitBytes = 256 << 20 // 256 MiB
+const (
+	iosMemoryLimitBytes = 256 << 20 // 256 MiB
+	defaultAppVersion   = "2.0.2"
+)
 
-var globalEngine = newCoreEngine()
+var (
+	globalEngine = newCoreEngine()
+	closedBgCtx  = func() context.Context {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx
+	}()
+)
 
 type rpcResponse struct {
 	OK    bool   `json:"ok"`
@@ -71,10 +81,14 @@ type coreEngine struct {
 	sshMgr          *sshclient.Manager
 	syncMgr         *syncsvc.Manager
 	syncCache       *syncPreviewCache
-	events          *eventQueue
-	inboxEpoch      atomic.Uint64
-	bgCtx           context.Context
-	bgCancel        context.CancelFunc
+	events            *eventQueue
+	inboxMu           sync.Mutex
+	inboxFetchRunning bool
+	inboxFetchDirty   bool
+	inboxWg           sync.WaitGroup
+	inboxEpoch        atomic.Uint64
+	bgCtx             context.Context
+	bgCancel          context.CancelFunc
 	shortcutMu      sync.Mutex
 	shortcutRunners map[string]*sessionShortcutRunner
 }
@@ -164,7 +178,7 @@ func (e *coreEngine) Init(dataDir, tempDir, deviceName, appVersion, deviceKeyHex
 	}
 	ver := strings.TrimSpace(appVersion)
 	if ver == "" {
-		ver = "2.0.1"
+		ver = defaultAppVersion
 	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
@@ -209,6 +223,7 @@ func (e *coreEngine) teardownExisting() {
 
 func (e *coreEngine) teardownExistingLocked() {
 	e.cancelAllShortcutRuns()
+	e.bumpInboxEpochAndStopRefresh()
 	if e.syncMgr != nil {
 		e.syncMgr.CloseAllOnLock()
 	}
@@ -239,6 +254,7 @@ func (e *coreEngine) teardownExistingLocked() {
 	if oldCancel != nil {
 		oldCancel()
 	}
+	e.inboxWg.Wait()
 	if oldSSH != nil {
 		oldSSH.CloseAll()
 	}
@@ -253,12 +269,13 @@ func (e *coreEngine) teardownExistingLocked() {
 
 func (e *coreEngine) bgContext() context.Context {
 	e.mu.RLock()
+	init := e.initialized
 	ctx := e.bgCtx
 	e.mu.RUnlock()
-	if ctx != nil {
+	if init && ctx != nil {
 		return ctx
 	}
-	return context.Background()
+	return closedBgCtx
 }
 
 func (e *coreEngine) getAppVersion() string {
@@ -267,7 +284,7 @@ func (e *coreEngine) getAppVersion() string {
 	if e.appVersion != "" {
 		return e.appVersion
 	}
-	return "2.0.1"
+	return defaultAppVersion
 }
 
 func (e *coreEngine) readyDeps() (*vault.Store, *sshclient.Manager, error) {
@@ -306,7 +323,7 @@ func (e *coreEngine) WriteInput(sessionID string, data []byte) int {
 	if len(data) == 0 {
 		return 0
 	}
-	if err := sshMgr.WriteInput(sessionID, string(data)); err != nil {
+	if err := sshMgr.WriteInputBytes(sessionID, data); err != nil {
 		return -1
 	}
 	return 0
@@ -318,6 +335,7 @@ func (e *coreEngine) WaitEvents(timeoutMs, maxBatch int) string {
 
 func (e *coreEngine) SetSuspended(suspended bool) {
 	e.mu.RLock()
+	store := e.store
 	sshMgr := e.sshMgr
 	syncMgr := e.syncMgr
 	e.mu.RUnlock()
@@ -330,6 +348,9 @@ func (e *coreEngine) SetSuspended(suspended bool) {
 		} else {
 			syncMgr.ResumeWatchInbox()
 		}
+	}
+	if suspended && store != nil && !store.IsLocked() {
+		_ = store.Flush()
 	}
 }
 

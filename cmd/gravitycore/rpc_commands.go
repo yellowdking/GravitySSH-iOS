@@ -184,7 +184,7 @@ func (e *coreEngine) dispatchCommandsRPC(method, payloadJSON string) (any, bool,
 }
 
 func (e *coreEngine) suggestCommands(input, serverID, sessionID string) ([]models.CompletionItem, error) {
-	store, sshMgr, err := e.readyDeps()
+	store, sshMgr, err := e.unlockedDeps()
 	if err != nil {
 		return nil, err
 	}
@@ -361,9 +361,31 @@ func (r *sessionShortcutRunner) run(
 	return nil
 }
 
+func (r *sessionShortcutRunner) isIdle() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done != nil {
+		select {
+		case <-r.done:
+			r.cancel = nil
+			r.done = nil
+		default:
+			return false
+		}
+	}
+	return r.cancel == nil
+}
+
 func (e *coreEngine) getShortcutRunner(sessionID string) *sessionShortcutRunner {
 	e.shortcutMu.Lock()
 	defer e.shortcutMu.Unlock()
+	if len(e.shortcutRunners) > 32 {
+		for sid, existing := range e.shortcutRunners {
+			if sid != sessionID && existing.isIdle() {
+				delete(e.shortcutRunners, sid)
+			}
+		}
+	}
 	r, ok := e.shortcutRunners[sessionID]
 	if !ok {
 		r = &sessionShortcutRunner{}
@@ -404,14 +426,16 @@ func (e *coreEngine) runShortcut(sessionID, shortcutID string, execute bool) err
 	if !ok {
 		return errors.New("快捷命令不存在")
 	}
-	store.IncrementShortcutUse(shortcutID)
-
 	runner := e.getShortcutRunner(sessionID)
-	return runner.run(
+	if err := runner.run(
 		e.bgContext().Done(),
 		sshMgr.SessionStopCh(sessionID),
 		target.Command,
 		execute,
 		func(data string) error { return sshMgr.WriteInput(sessionID, data) },
-	)
+	); err != nil {
+		return err
+	}
+	store.IncrementShortcutUse(shortcutID)
+	return nil
 }

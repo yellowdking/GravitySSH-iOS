@@ -279,23 +279,72 @@ func (e *coreEngine) handleSyncEvent(eventName string, payload any) {
 			})
 		}
 	case "sync:inbox_updated":
-		epoch := e.inboxEpoch.Load()
-		go func() {
-			store, err := e.unlockedStore()
-			if err != nil {
-				return
-			}
-			items, lErr := e.syncMgr.ListInbox(e.bgContext(), store)
-			if lErr != nil || e.inboxEpoch.Load() != epoch {
-				return
-			}
-			if items == nil {
-				items = []models.SyncInboxItem{}
-			}
-			e.events.pushEnvelope(CoreEventEnvelope{
-				Type:  "sync:inbox",
-				Items: &items,
-			})
-		}()
+		e.triggerInboxRefresh()
 	}
+}
+
+func (e *coreEngine) bumpInboxEpoch() {
+	e.inboxMu.Lock()
+	e.inboxEpoch.Add(1)
+	e.inboxMu.Unlock()
+}
+
+func (e *coreEngine) bumpInboxEpochAndStopRefresh() {
+	e.inboxMu.Lock()
+	e.inboxEpoch.Add(1)
+	e.inboxFetchDirty = false
+	e.inboxMu.Unlock()
+}
+
+func (e *coreEngine) triggerInboxRefresh() {
+	e.inboxMu.Lock()
+	if e.inboxFetchRunning {
+		e.inboxFetchDirty = true
+		e.inboxMu.Unlock()
+		return
+	}
+	e.inboxFetchRunning = true
+	e.inboxFetchDirty = false
+	e.inboxWg.Add(1)
+	e.inboxMu.Unlock()
+
+	go func() {
+		defer e.inboxWg.Done()
+		for {
+			ctx := e.bgContext()
+			store, err := e.unlockedStore()
+			if err != nil || ctx.Err() != nil {
+				e.inboxMu.Lock()
+				e.inboxFetchRunning = false
+				e.inboxFetchDirty = false
+				e.inboxMu.Unlock()
+				return
+			}
+
+			e.inboxMu.Lock()
+			epoch := e.inboxEpoch.Load()
+			e.inboxMu.Unlock()
+
+			items, lErr := e.syncMgr.ListInbox(ctx, store)
+
+			e.inboxMu.Lock()
+			if lErr == nil && ctx.Err() == nil && !store.IsLocked() && e.inboxEpoch.Load() == epoch {
+				if items == nil {
+					items = []models.SyncInboxItem{}
+				}
+				e.events.pushEnvelope(CoreEventEnvelope{
+					Type:  "sync:inbox",
+					Items: &items,
+				})
+			}
+			if !e.inboxFetchDirty || ctx.Err() != nil || store.IsLocked() {
+				e.inboxFetchRunning = false
+				e.inboxFetchDirty = false
+				e.inboxMu.Unlock()
+				return
+			}
+			e.inboxFetchDirty = false
+			e.inboxMu.Unlock()
+		}
+	}()
 }
