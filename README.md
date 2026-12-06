@@ -1,9 +1,9 @@
 # GravitySSH iOS
 
-iOS / iPadOS client for **GravitySSH** (`v2.0.2`, `iOS 16.0+`, Universal iPhone & iPad), featuring SSH/SFTP management, Jump Host & SOCKS5/HTTP proxy tunneling, host monitoring, local vault lock, and multi-device sync across Windows, macOS, Android, and iOS.
+iOS / iPadOS client for **GravitySSH** (`v2.0.3`, `iOS 16.0+`, Universal iPhone & iPad), featuring SSH/SFTP management, Jump Host & SOCKS5/HTTP proxy tunneling, host monitoring, local vault lock, and multi-device sync across Windows, macOS, Android, and iOS.
 
 ## Installation
-Download `GravitySSH-iOS-v2.0.2-release.ipa` (or `GravitySSH-iOS-v2.0.2-unsigned.ipa` for TrollStore / AltStore / SideStore / Sideloadly) from [GitHub Releases](https://github.com/yellowdking/GravitySSH-iOS/releases/latest).
+Download `GravitySSH-iOS-v2.0.3-release.ipa` (or `GravitySSH-iOS-v2.0.3-unsigned.ipa` for TrollStore / AltStore / SideStore / Sideloadly) from [GitHub Releases](https://github.com/yellowdking/GravitySSH-iOS/releases/latest).
 
 ## Key Features
 - **Local Vault**: Keychain-bound local vault + optional Face ID / Touch ID & Master Password lock.

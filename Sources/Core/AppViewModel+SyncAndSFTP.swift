@@ -195,9 +195,32 @@ extension AppViewModel {
             syncInboxSeq &+= 1
             syncInbox = []
             await refreshSync()
-            showToast("已恢复官方默认中继")
+            showToast(relay.officialUnlocked ? "已恢复官方默认中继" : "已清除自定义中继")
         } catch {
             showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    @discardableResult
+    func unlockOfficialRelay(_ code: String) async -> Bool {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            showToast("口令错误", isError: true)
+            return false
+        }
+        do {
+            let relay: SyncRelayStatus = try await core.call("unlockOfficialSyncRelay", ["code": trimmed])
+            syncOverview.relay = relay
+            syncPingInfo = nil
+            syncInboxSeq &+= 1
+            syncInbox = []
+            await refreshSync()
+            let _: Bool? = try? await core.callEmpty("startWatchSyncInbox")
+            showToast("已启用官方默认中继")
+            return true
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+            return false
         }
     }
 
