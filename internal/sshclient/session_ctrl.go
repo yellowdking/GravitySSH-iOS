@@ -120,6 +120,10 @@ func isIncompleteEscape(seq []byte) bool {
 }
 
 func (m *Manager) WriteInput(sessionID, data string) error {
+	return m.WriteInputBytes(sessionID, []byte(data))
+}
+
+func (m *Manager) WriteInputBytes(sessionID string, raw []byte) error {
 	sess := m.getSession(sessionID)
 	if sess == nil {
 		return fmt.Errorf("会话不存在: %s", sessionID)
@@ -132,7 +136,6 @@ func (m *Manager) WriteInput(sessionID, data string) error {
 	if stdin == nil {
 		return errors.New("终端尚未就绪")
 	}
-	raw := []byte(data)
 	var emitted []string
 	sess.writeMu.Lock()
 	for offset := 0; offset < len(raw); {
@@ -259,6 +262,7 @@ func (m *Manager) Disconnect(sessionID string) {
 			cancelDial()
 		}
 		m.markDisconnected(sess, "已主动断开连接")
+		sess.bgWg.Wait()
 	}
 }
 
@@ -281,5 +285,7 @@ func (m *Manager) CloseAll() {
 		}
 		m.markDisconnected(s, "应用关闭")
 	}
-	m.bgWg.Wait()
+	for _, s := range all {
+		s.bgWg.Wait()
+	}
 }
