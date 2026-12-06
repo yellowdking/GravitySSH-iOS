@@ -164,3 +164,88 @@ enum TerminalCGOverlayPainter {
         ctx.fillEllipse(in: CGRect(x: cx - r, y: bottomY, width: r * 2, height: r * 2))
     }
 }
+
+final class TerminalGlyphLookupCache {
+    private var monoBMP: [UInt32: CGGlyph] = [:]
+    private var cjkBMP: [UInt32: (glyph: CGGlyph, advance: CGFloat)] = [:]
+
+    func clear() {
+        monoBMP.removeAll(keepingCapacity: true)
+        cjkBMP.removeAll(keepingCapacity: true)
+    }
+
+    func monoGlyph(codePoint: UInt32, bold: Bool, fontSet: CoreTextFontSet) -> CGGlyph {
+        let key = codePoint | (bold ? 0x1_0000 : 0)
+        if let cached = monoBMP[key] { return cached }
+        let ctFont = bold ? fontSet.boldFont : fontSet.regularFont
+        var uni = UniChar(codePoint), glyph: CGGlyph = 0
+        let resolved: CGGlyph = (CTFontGetGlyphsForCharacters(ctFont, &uni, &glyph, 1) && glyph != 0) ? glyph : 0
+        if monoBMP.count >= 1024 { monoBMP.removeAll(keepingCapacity: true) }
+        monoBMP[key] = resolved
+        return resolved
+    }
+
+    func drawFallbackCell(
+        ctx: CGContext,
+        cell: TerminalCell,
+        fg: UInt32,
+        fontSet: CoreTextFontSet,
+        x: CGFloat,
+        baselineY: CGFloat,
+        maxWidth: CGFloat
+    ) {
+        let baseFont = cell.bold ? fontSet.cjkBoldFont : fontSet.cjkRegularFont
+        let comp = TerminalColors.components(fg)
+        let alpha = comp.a * (cell.dim ? 0.6 : 1.0)
+
+        if cell.codePoint > 0x7E && cell.codePoint <= 0xFFFF && (cell.combining?.isEmpty != false) {
+            let key = cell.codePoint | (cell.bold ? 0x1_0000 : 0)
+            let entry: (glyph: CGGlyph, advance: CGFloat)
+            if let cached = cjkBMP[key] {
+                entry = cached
+            } else {
+                var uni = UniChar(cell.codePoint), g: CGGlyph = 0, advSz = CGSize.zero
+                let ok = CTFontGetGlyphsForCharacters(baseFont, &uni, &g, 1) && g != 0
+                let adv = ok ? CGFloat(CTFontGetAdvancesForGlyphs(baseFont, .horizontal, &g, &advSz, 1)) : 0
+                entry = (ok ? g : 0, adv)
+                if cjkBMP.count >= 2048 { cjkBMP.removeAll(keepingCapacity: true) }
+                cjkBMP[key] = entry
+            }
+            if entry.glyph != 0 {
+                var g = entry.glyph
+                ctx.setFillColor(red: comp.r, green: comp.g, blue: comp.b, alpha: alpha)
+                if entry.advance > maxWidth * 1.04 && entry.advance > 1 {
+                    ctx.saveGState()
+                    ctx.textMatrix = CGAffineTransform(scaleX: maxWidth / entry.advance, y: -1.0)
+                    var pos = CGPoint(x: x, y: baselineY)
+                    CTFontDrawGlyphs(baseFont, &g, &pos, 1, ctx)
+                    ctx.restoreGState()
+                } else {
+                    var pos = CGPoint(x: x + (cell.isWide ? max(0, (maxWidth - entry.advance) * 0.5) : 0), y: baselineY)
+                    CTFontDrawGlyphs(baseFont, &g, &pos, 1, ctx)
+                }
+                return
+            }
+        }
+
+        let str = cell.displayString()
+        guard !str.isEmpty else { return }
+        let cgColor = CGColor(srgbRed: comp.r, green: comp.g, blue: comp.b, alpha: alpha)
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): baseFont,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: str, attributes: attrs) as CFAttributedString)
+        let adv = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        ctx.saveGState()
+        if adv > maxWidth * 1.04 && adv > 1 {
+            ctx.textPosition = CGPoint(x: x, y: baselineY)
+            ctx.textMatrix = CGAffineTransform(scaleX: maxWidth / adv, y: -1.0)
+        } else {
+            ctx.textPosition = CGPoint(x: x + (cell.isWide ? max(0, (maxWidth - adv) * 0.5) : 0), y: baselineY)
+            ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
+        }
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+}
