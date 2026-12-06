@@ -421,6 +421,14 @@ func TestLiveOfficialRelayWhenRequested(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	// Out-of-the-box must be disabled before unlocking.
+	if _, err := peer.mgr.TestRelay(ctx, peer.store, ""); err == nil || err.Error() != "未配置同步中继" {
+		t.Fatalf("expected TestRelay before unlock to fail with 未配置同步中继, got %v", err)
+	}
+	if st, err := peer.mgr.UnlockOfficialRelay(peer.store, "1001xxbox"); err != nil || st.Mode != "default" || !st.OfficialUnlocked {
+		t.Fatalf("UnlockOfficialRelay failed: %+v err=%v", st, err)
+	}
+
 	pingInfo, err := peer.mgr.TestRelay(ctx, peer.store, "")
 	if err != nil {
 		t.Fatalf("live official TestRelay failed: %v", err)
@@ -707,5 +715,143 @@ func TestReadyPreviewCancelAndMultiEvictionPurgesStagedPreviews(t *testing.T) {
 		if cleared[wantID] != 1 {
 			t.Fatalf("expected preview %q cleared once, got %d (all=%v)", wantID, cleared[wantID], cleared)
 		}
+	}
+}
+
+func TestDefaultDisabledRelayFailClosedUnlockAndCustomFallback(t *testing.T) {
+	customURI := startLiveRelay(t, "disk")
+	defaultURI := startLiveRelay(t, "disk")
+	t.Setenv("SYNCTOOL_DEFAULT_RELAY_URI", defaultURI)
+
+	vp := filepath.Join(testTempDir(t), "vault_gate.gsv")
+	store, err := vault.Open(vp, nil)
+	if err != nil {
+		t.Fatalf("vault.Open failed: %v", err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = store.Close()
+		}
+	}()
+	mgr := NewManager(nil, nil)
+	defer mgr.CloseAllOnLock()
+	ctx := context.Background()
+
+	// 1. Out-of-the-box default is "disabled" with zero network dials.
+	ov, err := mgr.GetOverview(store)
+	if err != nil || ov.Relay.Mode != "disabled" || ov.Relay.OfficialUnlocked || ov.Relay.Endpoint != "" {
+		t.Fatalf("expected out-of-the-box disabled relay overview, got %+v err=%v", ov, err)
+	}
+	if items, err := mgr.ListInbox(ctx, store); err != nil || len(items) != 0 {
+		t.Fatalf("expected ListInbox when disabled to return empty slice without error, got %+v err=%v", items, err)
+	}
+	if err := mgr.StartWatchInbox(ctx, store); err != nil {
+		t.Fatalf("expected StartWatchInbox when disabled to succeed without dialing, got %v", err)
+	}
+	mgr.watchMu.Lock()
+	disabledWatchOK := mgr.watchDesired && mgr.watchCancel == nil
+	mgr.watchMu.Unlock()
+	mgr.mu.Lock()
+	disabledNoClient := mgr.activeClient == nil
+	mgr.mu.Unlock()
+	if !disabledWatchOK || !disabledNoClient {
+		t.Fatalf("expected watchDesired=true with nil watchCancel and nil activeClient when disabled")
+	}
+
+	// 2. Active operations fail fast with "未配置同步中继" when disabled.
+	checkDisabledErr := func(name string, got error) {
+		t.Helper()
+		if got == nil || got.Error() != "未配置同步中继" {
+			t.Fatalf("%s: expected 未配置同步中继, got %v", name, got)
+		}
+	}
+	_, err = mgr.TestRelay(ctx, store, "")
+	checkDisabledErr("TestRelay(empty)", err)
+	_, _, _, err = mgr.getOrCreateClient(store)
+	checkDisabledErr("getOrCreateClient", err)
+	_, err = mgr.StartDeviceBind(ctx, store, 1, false)
+	checkDisabledErr("StartDeviceBind", err)
+	_, err = mgr.AcceptDeviceBind(ctx, store, "ABCD-2345")
+	checkDisabledErr("AcceptDeviceBind", err)
+	_, err = mgr.StartOneShotSend(ctx, store, 1, false)
+	checkDisabledErr("StartOneShotSend", err)
+	_, err = mgr.StartReceive(ctx, store, "ABCD-2345")
+	checkDisabledErr("StartReceive", err)
+	_, err = mgr.SendToDevice(ctx, store, "peer-dev", "auto")
+	checkDisabledErr("SendToDevice", err)
+	_, err = mgr.ApplyInboxItem(ctx, store, "item-1", "merge")
+	checkDisabledErr("ApplyInboxItem", err)
+	err = mgr.DismissInboxItem(ctx, store, "item-1")
+	checkDisabledErr("DismissInboxItem", err)
+
+	// 3. Self-hosted custom relay tests and saves without needing unlock code; clearing returns to "disabled".
+	if ping, err := mgr.TestRelay(ctx, store, customURI); err != nil || ping.SpoolMode != "disk" {
+		t.Fatalf("TestRelay(customURI) while disabled failed: %+v err=%v", ping, err)
+	}
+	stCustom, err := mgr.SetCustomRelay(store, customURI)
+	if err != nil || stCustom.Mode != "custom" || stCustom.OfficialUnlocked {
+		t.Fatalf("SetCustomRelay failed: %+v err=%v", stCustom, err)
+	}
+	mgr.watchMu.Lock()
+	watchStartedOnCustom := mgr.watchDesired && mgr.watchCancel != nil
+	mgr.watchMu.Unlock()
+	if !watchStartedOnCustom {
+		t.Fatal("expected desired WatchInbox to start automatically once custom relay is configured")
+	}
+
+	stCleared, err := mgr.SetCustomRelay(store, "")
+	if err != nil || stCleared.Mode != "disabled" || stCleared.OfficialUnlocked {
+		t.Fatalf("expected clearing custom relay before unlock to return disabled, got %+v err=%v", stCleared, err)
+	}
+	mgr.watchMu.Lock()
+	watchStoppedOnDisabled := mgr.watchDesired && mgr.watchCancel == nil
+	mgr.watchMu.Unlock()
+	if !watchStoppedOnDisabled {
+		t.Fatal("expected clearing custom relay back to disabled to stop active watch stream")
+	}
+
+	// 4. Wrong unlock codes return "口令错误"; correct code "1001xxbox" unlocks official relay and clears custom relay.
+	for _, bad := range []string{"", "   ", "wrong", "1001xxboX", "1001xxbox!"} {
+		if _, err := mgr.UnlockOfficialRelay(store, bad); err == nil || err.Error() != "口令错误" {
+			t.Fatalf("expected UnlockOfficialRelay(%q) -> 口令错误, got %v", bad, err)
+		}
+	}
+	if _, err := mgr.SetCustomRelay(store, customURI); err != nil {
+		t.Fatalf("re-set custom relay failed: %v", err)
+	}
+	stUnlocked, err := mgr.UnlockOfficialRelay(store, "  1001xxbox  ")
+	if err != nil || stUnlocked.Mode != "default" || !stUnlocked.OfficialUnlocked {
+		t.Fatalf("UnlockOfficialRelay(1001xxbox) failed: %+v err=%v", stUnlocked, err)
+	}
+	if pingDef, err := mgr.TestRelay(ctx, store, ""); err != nil || pingDef.SpoolMode != "disk" {
+		t.Fatalf("TestRelay(empty) after unlock failed: %+v err=%v", pingDef, err)
+	}
+
+	// Custom relay after unlock keeps OfficialUnlocked=true, and clearing custom relay restores "default".
+	stCustom2, err := mgr.SetCustomRelay(store, customURI)
+	if err != nil || stCustom2.Mode != "custom" || !stCustom2.OfficialUnlocked {
+		t.Fatalf("expected custom relay with OfficialUnlocked=true, got %+v err=%v", stCustom2, err)
+	}
+	stRestored, err := mgr.SetCustomRelay(store, "")
+	if err != nil || stRestored.Mode != "default" || !stRestored.OfficialUnlocked {
+		t.Fatalf("expected clearing custom relay after unlock to restore default, got %+v err=%v", stRestored, err)
+	}
+
+	// 5. Persistence across close & reopen.
+	mgr.CloseAllOnLock()
+	if err := store.Close(); err != nil {
+		t.Fatalf("store.Close failed: %v", err)
+	}
+	closed = true
+
+	reopened, err := vault.Open(vp, nil)
+	if err != nil {
+		t.Fatalf("reopen vault failed: %v", err)
+	}
+	defer reopened.Close()
+	ovReopen, err := mgr.GetOverview(reopened)
+	if err != nil || ovReopen.Relay.Mode != "default" || !ovReopen.Relay.OfficialUnlocked {
+		t.Fatalf("expected unlocked official relay persisted across reopen, got %+v err=%v", ovReopen, err)
 	}
 }
