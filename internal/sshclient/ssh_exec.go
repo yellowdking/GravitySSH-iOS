@@ -109,11 +109,13 @@ func (g *sshSessionGuard) abort() {
 			g.mu.Unlock()
 			close(acquired)
 		}()
+		timer := time.NewTimer(25 * time.Millisecond)
+		defer timer.Stop()
 		select {
 		case <-acquired:
 			_ = g.sess.Signal(ssh.SIGKILL)
 			g.close()
-		case <-time.After(25 * time.Millisecond):
+		case <-timer.C:
 			// Startup is stalled in channel request I/O; close channel to unblock it.
 			g.close()
 			<-acquired
@@ -319,7 +321,7 @@ func newSessionWithContext(ctx context.Context, client *ssh.Client) (*ssh.Sessio
 		sess *ssh.Session
 		err  error
 	}
-	ch := make(chan result)
+	ch := make(chan result, 1)
 	go func() {
 		sess, err := client.NewSession()
 		select {

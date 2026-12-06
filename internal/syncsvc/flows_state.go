@@ -73,6 +73,7 @@ func (m *Manager) registerFlow(purpose, role string, mode int, cancel context.Ca
 		offerCh:      make(chan offerReadyOutcome, 1),
 	}
 
+	var evictedPreviewIDs []string
 	m.flowMu.Lock()
 	for len(m.flows) >= maxTrackedFlows {
 		var oldestID string
@@ -98,13 +99,28 @@ func (m *Manager) registerFlow(purpose, role string, mode int, cancel context.Ca
 		if oldestID == "" {
 			break
 		}
-		if victim := m.flows[oldestID]; victim != nil && victim.cancel != nil {
-			victim.cancel()
+		if victim := m.flows[oldestID]; victim != nil {
+			if victim.cancel != nil {
+				victim.cancel()
+			}
+			victim.mu.Lock()
+			if victim.status.Preview != nil && victim.status.Preview.PreviewID != "" {
+				evictedPreviewIDs = append(evictedPreviewIDs, victim.status.Preview.PreviewID)
+				victim.status.Preview = nil
+			}
+			if victim.status.State == "ready_preview" {
+				victim.status.State = "cancelled"
+				victim.status.Message = "同步操作已取消"
+			}
+			victim.mu.Unlock()
 		}
 		delete(m.flows, oldestID)
 	}
 	m.flows[id] = sess
 	m.flowMu.Unlock()
+	for _, pid := range evictedPreviewIDs {
+		m.clearPreview(pid)
+	}
 	return sess
 }
 
@@ -168,7 +184,17 @@ func (m *Manager) cancelAllFlows(reason string) {
 		if s.cancel != nil {
 			s.cancel()
 		}
+		var previewID string
 		m.updateFlow(s, func(st *models.SyncFlowStatus) bool {
+			if st.Preview != nil && st.Preview.PreviewID != "" {
+				previewID = st.Preview.PreviewID
+				st.Preview = nil
+			}
+			if st.State == "ready_preview" {
+				st.State = "cancelled"
+				st.Message = reason
+				return true
+			}
 			if isTerminalFlowState(st.State) {
 				return false
 			}
@@ -176,6 +202,9 @@ func (m *Manager) cancelAllFlows(reason string) {
 			st.Message = reason
 			return true
 		})
+		if previewID != "" {
+			m.clearPreview(previewID)
+		}
 	}
 }
 
@@ -344,7 +373,17 @@ func (m *Manager) CancelFlow(sessionID string) error {
 	if sess.cancel != nil {
 		sess.cancel()
 	}
+	var previewID string
 	m.updateFlow(sess, func(st *models.SyncFlowStatus) bool {
+		if st.Preview != nil && st.Preview.PreviewID != "" {
+			previewID = st.Preview.PreviewID
+			st.Preview = nil
+		}
+		if st.State == "ready_preview" {
+			st.State = "cancelled"
+			st.Message = "同步操作已取消"
+			return true
+		}
 		if isTerminalFlowState(st.State) {
 			return false
 		}
@@ -352,5 +391,8 @@ func (m *Manager) CancelFlow(sessionID string) error {
 		st.Message = "同步操作已取消"
 		return true
 	})
+	if previewID != "" {
+		m.clearPreview(previewID)
+	}
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"unicode"
 
@@ -15,9 +16,33 @@ import (
 )
 
 var (
-	ErrPassphraseRequired = errors.New("SSH 私钥已加密，请输入私钥密码 (passphrase)")
+	ErrPassphraseRequired = errors.New("私钥受口令保护，请输入私钥口令")
 	ErrInvalidKey         = errors.New("无法解析 SSH 私钥格式")
 )
+
+func zeroBigInt(x *big.Int) {
+	if x != nil {
+		clear(x.Bits())
+	}
+}
+
+func zeroRSAPrivateKey(k *rsa.PrivateKey) {
+	if k == nil {
+		return
+	}
+	zeroBigInt(k.D)
+	for _, p := range k.Primes {
+		zeroBigInt(p)
+	}
+	zeroBigInt(k.Precomputed.Dp)
+	zeroBigInt(k.Precomputed.Dq)
+	zeroBigInt(k.Precomputed.Qinv)
+	for _, crt := range k.Precomputed.CRTValues {
+		zeroBigInt(crt.Exp)
+		zeroBigInt(crt.Coeff)
+		zeroBigInt(crt.R)
+	}
+}
 
 // ParsedKeyInfo holds non-sensitive metadata extracted from a valid private key.
 type ParsedKeyInfo struct {
@@ -105,6 +130,7 @@ func GenerateKeyPair(algorithm string, comment string, passphrase string) (priva
 		if genErr != nil {
 			return "", nil, fmt.Errorf("generate rsa key: %w", genErr)
 		}
+		defer zeroRSAPrivateKey(privKey)
 		priv = privKey
 		pubKey = &privKey.PublicKey
 	case "rsa2048":
@@ -112,6 +138,7 @@ func GenerateKeyPair(algorithm string, comment string, passphrase string) (priva
 		if genErr != nil {
 			return "", nil, fmt.Errorf("generate rsa2048 key: %w", genErr)
 		}
+		defer zeroRSAPrivateKey(privKey)
 		priv = privKey
 		pubKey = &privKey.PublicKey
 	default:
