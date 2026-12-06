@@ -32,7 +32,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPad",
-            appVersion: "2.0.2",
+            appVersion: "2.0.3",
             deviceKeyHex: deviceKeyHex
         )
 
@@ -186,7 +186,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-Sync",
-            appVersion: "2.0.2",
+            appVersion: "2.0.3",
             deviceKeyHex: String(repeating: "d8", count: 32)
         )
 
@@ -247,7 +247,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.0.2",
+            appVersion: "2.0.3",
             deviceKeyHex: String(repeating: "c7", count: 32)
         )
 
@@ -275,7 +275,7 @@ final class GravityCoreBridgeTests: XCTestCase {
     @MainActor
     func testLockedVaultDropsStaleEventsAndControllerRebindThreadSafety() throws {
         let vm = AppViewModel()
-        XCTAssertEqual(vm.appVersion, "2.0.2")
+        XCTAssertEqual(vm.appVersion, "2.0.3")
         let epochBefore = vm.loadEpoch
         vm.activeTransfers["t-1"] = TransferProgress(transferId: "t-1", sessionId: "s-1", status: "running")
 
