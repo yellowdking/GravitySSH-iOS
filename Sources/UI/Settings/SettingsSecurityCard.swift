@@ -94,6 +94,7 @@ struct SettingsSecurityCard: View {
                     await vm.setMasterPassword(current: current, newPassword: next)
                 }
             )
+            .presentationDetents([.medium, .large])
         }
         .alert("清除全部主机指纹", isPresented: $confirmClearAllHosts) {
             Button("取消", role: .cancel) {}
@@ -264,6 +265,7 @@ private struct MasterPasswordSheet: View {
             errorText = "两次输入的新密码不一致"
             return
         }
+        AgKeyboard.dismiss()
         errorText = nil
         isSaving = true
         Task {
