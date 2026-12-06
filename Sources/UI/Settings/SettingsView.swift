@@ -9,7 +9,7 @@ enum SettingsRoute: Hashable {
 enum RelayDisplayFormatter {
     static func summary(for relay: SyncRelayStatus) -> String {
         guard relay.mode == "custom" else {
-            return "默认官方中继"
+            return "官方默认中继"
         }
         let rawSource = relay.endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? relay.redactedUri
@@ -61,7 +61,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = vm.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.0.1" }
+        if trimmed.isEmpty { return "v2.0.2" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
