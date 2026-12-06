@@ -32,7 +32,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPad",
-            appVersion: "2.0.1",
+            appVersion: "2.0.2",
             deviceKeyHex: deviceKeyHex
         )
 
@@ -222,7 +222,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.0.1",
+            appVersion: "2.0.2",
             deviceKeyHex: String(repeating: "c7", count: 32)
         )
 
@@ -245,5 +245,49 @@ final class GravityCoreBridgeTests: XCTestCase {
         for k in vm.sshKeys {
             await vm.deleteKey(k.id)
         }
+    }
+
+    @MainActor
+    func testLockedVaultDropsStaleEventsAndControllerRebindThreadSafety() throws {
+        let vm = AppViewModel()
+        XCTAssertEqual(vm.appVersion, "2.0.2")
+        let epochBefore = vm.loadEpoch
+        vm.activeTransfers["t-1"] = TransferProgress(transferId: "t-1", sessionId: "s-1", status: "running")
+
+        let lockEnv = try JSONDecoder().decode(CoreEventEnvelope.self, from: Data("{\"type\":\"vault:locked\"}".utf8))
+        vm.handleCoreEvent(lockEnv)
+        XCTAssertTrue(vm.lockState.locked)
+        XCTAssertEqual(vm.loadEpoch, epochBefore &+ 1)
+        XCTAssertTrue(vm.activeTransfers.isEmpty)
+
+        // While locked, sync:inbox and sftp:progress events must be ignored
+        let staleInbox = try JSONDecoder().decode(
+            CoreEventEnvelope.self,
+            from: Data("{\"type\":\"sync:inbox\",\"items\":[{\"itemId\":\"stale-1\",\"msgId\":\"m-1\"}]}".utf8)
+        )
+        vm.handleCoreEvent(staleInbox)
+        XCTAssertTrue(vm.syncInbox.isEmpty)
+
+        let staleProg = try JSONDecoder().decode(
+            CoreEventEnvelope.self,
+            from: Data("{\"type\":\"sftp:progress\",\"progress\":{\"transferId\":\"t-2\",\"sessionId\":\"s-1\",\"status\":\"running\"}}".utf8)
+        )
+        vm.handleCoreEvent(staleProg)
+        XCTAssertTrue(vm.activeTransfers.isEmpty)
+
+        // Rebind session handlers safely and verify new callbacks receive output
+        var reboundSent: [String] = []
+        var reboundCwd: [String] = []
+        let ctrl = TerminalSessionController(sessionId: "old-s", initialCols: 40, initialRows: 10, keywordHighlightEnabled: { false })
+        ctrl.rebindSession(
+            newSessionId: "new-s",
+            onSendData: { reboundSent.append(String(decoding: $0, as: UTF8.self)) },
+            onCwdDetected: { reboundCwd.append($0) }
+        )
+        XCTAssertEqual(ctrl.sessionId, "new-s")
+        ctrl.sendText("ls")
+        ctrl.onRemoteOutput("\u{1B}]7;file://host/srv/app\u{07}")
+        XCTAssertEqual(reboundSent, ["ls"])
+        XCTAssertEqual(reboundCwd, ["/srv/app"])
     }
 }
