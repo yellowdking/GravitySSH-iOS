@@ -36,6 +36,7 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
     private var isIndirectScroll = false
     private var scrollPixelAccum: CGFloat = 0
     private var pinchBaseFontSize: CGFloat = 14
+    private let glyphCache = TerminalGlyphLookupCache()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -52,6 +53,11 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         }
     }
 
+    deinit {
+        flingWorkItems.forEach { $0.cancel() }
+        tapFlashWorkItem?.cancel()
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -61,6 +67,7 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         let clamped = min(22, max(10, size))
         guard abs(clamped - fontSet.fontSize) >= 0.2 else { return }
         fontSet = CoreTextFontSet(size: clamped)
+        glyphCache.clear()
         recalculateGridIfNeeded(force: true)
         setNeedsDisplay()
     }
@@ -185,10 +192,8 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                         singleGlyph = cell.bold ? fontSet.boldASCIIGlyphs[idx] : fontSet.regularASCIIGlyphs[idx]
                         canBatch = singleGlyph != 0
                     } else if cell.codePoint > 0x7E && cell.codePoint <= 0xFFFF {
-                        let ctFont = cell.bold ? fontSet.boldFont : fontSet.regularFont
-                        var uni = UniChar(cell.codePoint)
-                        let found = CTFontGetGlyphsForCharacters(ctFont, &uni, &singleGlyph, 1)
-                        canBatch = found && singleGlyph != 0
+                        singleGlyph = glyphCache.monoGlyph(codePoint: cell.codePoint, bold: cell.bold, fontSet: fontSet)
+                        canBatch = singleGlyph != 0
                     }
                 }
                 if canBatch {
@@ -198,7 +203,7 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                     runPositions.append(CGPoint(x: x, y: baselineY))
                 } else {
                     flushGlyphRun()
-                    drawFallbackCell(ctx, cell: cell, fg: fg, x: x, baselineY: baselineY, maxWidth: cellW * (cell.isWide ? 2.0 : 1.0))
+                    glyphCache.drawFallbackCell(ctx: ctx, cell: cell, fg: fg, fontSet: fontSet, x: x, baselineY: baselineY, maxWidth: cellW * (cell.isWide ? 2.0 : 1.0))
                 }
             }
             flushGlyphRun()
@@ -228,41 +233,9 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         }
 
         TerminalCGOverlayPainter.drawOverlays(
-            ctx: ctx,
-            bounds: bounds,
-            ctrl: ctrl,
-            snap: snap,
-            fontSet: fontSet,
-            markedBuffer: markedBuffer,
-            isFocused: isFirstResponder,
-            tapFlashCell: tapFlashCell,
-            px: px,
-            py: py
+            ctx: ctx, bounds: bounds, ctrl: ctrl, snap: snap, fontSet: fontSet,
+            markedBuffer: markedBuffer, isFocused: isFirstResponder, tapFlashCell: tapFlashCell, px: px, py: py
         )
-        ctx.restoreGState()
-    }
-
-    private func drawFallbackCell(_ ctx: CGContext, cell: TerminalCell, fg: UInt32, x: CGFloat, baselineY: CGFloat, maxWidth: CGFloat) {
-        let str = cell.displayString()
-        guard !str.isEmpty else { return }
-        let baseFont = cell.bold ? fontSet.cjkBoldFont : fontSet.cjkRegularFont
-        let comp = TerminalColors.components(fg)
-        let cgColor = CGColor(srgbRed: comp.r, green: comp.g, blue: comp.b, alpha: comp.a * (cell.dim ? 0.6 : 1.0))
-        let attrs: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): baseFont,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor
-        ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: str, attributes: attrs) as CFAttributedString)
-        let adv = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        ctx.saveGState()
-        if adv > maxWidth * 1.04 && adv > 1 {
-            ctx.textPosition = CGPoint(x: x, y: baselineY)
-            ctx.textMatrix = CGAffineTransform(scaleX: maxWidth / adv, y: -1.0)
-        } else {
-            ctx.textPosition = CGPoint(x: x + (cell.isWide ? max(0, (maxWidth - adv) * 0.5) : 0), y: baselineY)
-            ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
-        }
-        CTLineDraw(line, ctx)
         ctx.restoreGState()
     }
 
