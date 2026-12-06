@@ -35,6 +35,7 @@ func GravityCoreWriteInput(sessionID, data *C.char, length C.int) C.int {
 	var raw []byte
 	if data != nil && length > 0 {
 		raw = C.GoBytes(unsafe.Pointer(data), length)
+		defer clear(raw)
 	}
 	return C.int(globalEngine.WriteInput(C.GoString(sessionID), raw))
 }

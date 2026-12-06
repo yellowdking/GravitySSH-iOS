@@ -75,8 +75,8 @@ func TestCoreEngineVaultLifecycleLockUnlockResetAndBiometricLock(t *testing.T) {
 	if err := json.Unmarshal([]byte(initRaw), &initResp); err != nil || !initResp.OK {
 		t.Fatalf("Init failed: %s (err=%v)", initRaw, err)
 	}
-	if gotVer := eng.getAppVersion(); gotVer != "2.0.1" {
-		t.Fatalf("expected default getAppVersion() == 2.0.1, got %q", gotVer)
+	if gotVer := eng.getAppVersion(); gotVer != "2.0.2" {
+		t.Fatalf("expected default getAppVersion() == 2.0.2, got %q", gotVer)
 	}
 	if initResp.Data.Locked || initResp.Data.HasPassword {
 		t.Fatalf("expected fresh vault unlocked without password, got %+v", initResp.Data)
@@ -148,7 +148,7 @@ func TestCoreEngineSyncOverviewShortcutsAutocompleteAndSSHCache(t *testing.T) {
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "2.0.1", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "2.0.2", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
@@ -251,7 +251,7 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "2.0.1", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "2.0.2", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
@@ -317,10 +317,86 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 		t.Fatalf("expected buildSyncPreview to reject caching while vault is locked, got %+v", pv)
 	}
 
-	// 4. testSyncRelay (even with explicit rawUri) must be rejected while vault is locked
+	// 4. testSyncRelay (even with explicit rawUri) and suggestCommands must be rejected while vault is locked
 	lockedTestResp := eng.CallJSON("testSyncRelay", `{"rawUri":"synctool://relay?v=1&u=https%3A%2F%2F127.0.0.1%3A54843&pin=0000000000000000000000000000000000000000000000000000000000000000#k=test"}`)
 	if !strings.Contains(lockedTestResp, `"ok":false`) || !strings.Contains(lockedTestResp, "保险库已锁定") {
 		t.Fatalf("expected testSyncRelay to reject while vault is locked, got %s", lockedTestResp)
+	}
+	lockedSuggestResp := eng.CallJSON("suggestCommands", `{"input":"dock","serverId":"","sessionId":""}`)
+	if !strings.Contains(lockedSuggestResp, `"ok":false`) || !strings.Contains(lockedSuggestResp, "保险库已锁定") {
+		t.Fatalf("expected suggestCommands to reject while vault is locked, got %s", lockedSuggestResp)
+	}
+}
+
+func TestCoreEngineSuspendedVaultFlushCancelledBgContextAndInboxLockOrdering(t *testing.T) {
+	dataDir := filepath.Join(testTempDir(t), "AppSupport")
+	tempDir := filepath.Join(testTempDir(t), "tmp")
+	eng := newCoreEngine()
+	t.Cleanup(eng.teardownExisting)
+
+	// Uninitialized bgContext() must return an already-cancelled context.
+	if err := eng.bgContext().Err(); err == nil {
+		t.Fatal("expected uninitialized bgContext() to be cancelled")
+	}
+
+	keyHex := newTestDeviceKeyHex(t)
+	if raw := eng.Init(dataDir, tempDir, "iPhone-Suspend-Test", "2.0.2", keyHex); !strings.Contains(raw, `"ok":true`) {
+		t.Fatalf("Init failed: %s", raw)
+	}
+	if err := eng.bgContext().Err(); err != nil {
+		t.Fatalf("expected active bgContext() after Init, got %v", err)
+	}
+
+	// Record a debounced command in vault.Store, then immediately suspend -> SetSuspended(true) must flush to disk.
+	store, _, err := eng.unlockedDeps()
+	if err != nil {
+		t.Fatalf("unlockedDeps failed: %v", err)
+	}
+	if _, recErr := store.RecordCommand("srv-1", "Edge", "sess-1", "kubectl get pods"); recErr != nil {
+		t.Fatalf("RecordCommand failed: %v", recErr)
+	}
+	eng.SetSuspended(true)
+
+	// Re-open vault from disk via fresh engine without closing cleanly first to prove SetSuspended(true) flushed!
+	engVerify := newCoreEngine()
+	t.Cleanup(engVerify.teardownExisting)
+	if raw := engVerify.Init(dataDir, filepath.Join(testTempDir(t), "tmp2"), "iPhone-Verify", "2.0.2", keyHex); !strings.Contains(raw, `"ok":true`) {
+		t.Fatalf("engVerify.Init failed: %s", raw)
+	}
+	hist := callRPC[[]models.CommandRecord](t, engVerify, "listCommandHistory", `{"serverId":"srv-1","limit":10}`)
+	if len(hist) != 1 || hist[0].Command != "kubectl get pods" {
+		t.Fatalf("expected SetSuspended(true) to flush dirty history to disk, got %+v", hist)
+	}
+
+	// Fire a burst of sync:inbox_updated events followed immediately by lockVault;
+	// verify no sync:inbox event is ever emitted after vault:locked, and teardown waits cleanly.
+	eng.SetSuspended(false)
+	for i := 0; i < 8; i++ {
+		eng.handleSyncEvent("sync:inbox_updated", map[string]any{"itemId": "burst"})
+	}
+	_ = callRPC[bool](t, eng, "lockVault", `{}`)
+	eng.inboxWg.Wait()
+
+	rawEvents := eng.WaitEvents(0, 64)
+	var batch []CoreEventEnvelope
+	if err := json.Unmarshal([]byte(rawEvents), &batch); err != nil {
+		t.Fatalf("unmarshal events: %v", err)
+	}
+	sawLocked := false
+	for _, ev := range batch {
+		if ev.Type == "vault:locked" {
+			sawLocked = true
+		} else if sawLocked && ev.Type == "sync:inbox" {
+			t.Fatalf("CRITICAL: sync:inbox event emitted after vault:locked: %+v", batch)
+		}
+	}
+	if !sawLocked {
+		t.Fatalf("expected vault:locked in event batch, got %+v", batch)
+	}
+
+	eng.teardownExisting()
+	if err := eng.bgContext().Err(); err == nil {
+		t.Fatal("expected bgContext() to be cancelled after teardownExisting")
 	}
 }
 
