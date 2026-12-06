@@ -118,6 +118,7 @@ struct SftpEditorSheet: View {
             errorMessage = "内容超过 1 MB 上限"
             return
         }
+        AgKeyboard.dismiss()
         isSaving = true
         errorMessage = nil
         Task {
