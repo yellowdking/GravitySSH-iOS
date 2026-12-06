@@ -44,9 +44,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     private var badgeClearWorkItem: DispatchWorkItem?
 
     init(
-        sessionId: String,
-        initialCols: Int = 80,
-        initialRows: Int = 24,
+        sessionId: String, initialCols: Int = 80, initialRows: Int = 24,
         keywordHighlightEnabled: @escaping () -> Bool = { true },
         onCwdDetected: @escaping (String) -> Void = { _ in },
         onInputLineChanged: @escaping (String) -> Void = { _ in },
@@ -54,8 +52,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     ) {
         self.sessionId = sessionId
         let buf = TerminalBuffer(initialCols: initialCols, initialRows: initialRows)
-        self.buffer = buf
-        self.touchEngine = TouchCursorEngine()
+        self.buffer = buf; self.touchEngine = TouchCursorEngine()
         self.snapshot = buf.snapshot(scrollOffset: 0)
         self.keywordHighlightEnabled = keywordHighlightEnabled
         self.onCwdDetected = onCwdDetected
@@ -63,24 +60,23 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         self.sendDataHandler = onSendData
         self.parser = AnsiParser(
             buffer: buf,
-            onCwdChanged: { [weak self] path in self?.onCwdDetected(path) },
-            onReply: { [weak self] reply in
-                if let d = reply.data(using: .utf8) { self?.sendDataHandler(d) }
-            }
+            onCwdChanged: { [weak self] path in self?.invokeCwdDetected(path) },
+            onReply: { [weak self] reply in if let d = reply.data(using: .utf8) { self?.invokeSendData(d) } }
         )
     }
 
+    deinit { badgeClearWorkItem?.cancel() }
+    private func invokeSendData(_ data: Data) { ioLock.lock(); let fn = sendDataHandler; ioLock.unlock(); fn(data) }
+    private func invokeCwdDetected(_ path: String) { ioLock.lock(); let fn = onCwdDetected; ioLock.unlock(); fn(path) }
+    private func invokeInputLineChanged(_ line: String) { ioLock.lock(); let fn = onInputLineChanged; ioLock.unlock(); fn(line) }
+
     func rebindSession(
-        newSessionId: String,
-        onSendData: @escaping (Data) -> Void,
-        onCwdDetected: @escaping (String) -> Void,
-        onInputLineChanged: @escaping (String) -> Void = { _ in }
+        newSessionId: String, onSendData: @escaping (Data) -> Void,
+        onCwdDetected: @escaping (String) -> Void, onInputLineChanged: @escaping (String) -> Void = { _ in }
     ) {
         ioLock.lock()
-        self.sessionId = newSessionId
-        self.sendDataHandler = onSendData
-        self.onCwdDetected = onCwdDetected
-        self.onInputLineChanged = onInputLineChanged
+        self.sessionId = newSessionId; self.sendDataHandler = onSendData
+        self.onCwdDetected = onCwdDetected; self.onInputLineChanged = onInputLineChanged
         ioLock.unlock()
     }
 
@@ -143,7 +139,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     func sendText(_ text: String) {
         guard !text.isEmpty else { return }
         let outData = applyStickyModifiers(to: text)
-        sendDataHandler(outData)
+        invokeSendData(outData)
         recordLocalInput(String(decoding: outData, as: UTF8.self))
         scrollToBottom()
     }
@@ -154,7 +150,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
 
     func sendRawBytes(_ data: Data) {
         guard !data.isEmpty else { return }
-        sendDataHandler(data)
+        invokeSendData(data)
         recordLocalInput(String(decoding: data, as: UTF8.self))
         scrollToBottom()
     }
@@ -346,16 +342,14 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         let applyBlock = { [weak self] in
             guard let self else { return }
             if suppress {
-                if !self.currentInputLine.isEmpty {
-                    self.currentInputLine = ""
-                }
-                self.onInputLineChanged("")
+                if !self.currentInputLine.isEmpty { self.currentInputLine = "" }
+                self.invokeInputLineChanged("")
                 return
             }
             let next = Self.applyInputToLine(current: self.currentInputLine, rawData: rawData)
             if next != self.currentInputLine {
                 self.currentInputLine = next
-                self.onInputLineChanged(next)
+                self.invokeInputLineChanged(next)
             }
         }
         if Thread.isMainThread { applyBlock() } else { DispatchQueue.main.async(execute: applyBlock) }
@@ -397,7 +391,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
             self.nanoDetected = snap.altScreen ? self.buffer.isNanoScreenHint() : false
             if (snap.altScreen || TerminalModes.isSecretPrompt(self.buffer.currentPromptContext())), !self.currentInputLine.isEmpty {
                 self.currentInputLine = ""
-                self.onInputLineChanged("")
+                self.invokeInputLineChanged("")
             }
             self.frameVersion &+= 1
             if !self.searchQuery.isEmpty {
@@ -412,11 +406,8 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         case 0x61...0x7A: return ascii - 0x60
         case 0x41...0x5A: return ascii - 0x40
         case 0x40, 0x20: return 0x00
-        case 0x5B: return 0x1B
-        case 0x5C: return 0x1C
-        case 0x5D: return 0x1D
-        case 0x5E: return 0x1E
-        case 0x5F, 0x2F: return 0x1F
+        case 0x5B, 0x5C, 0x5D, 0x5E, 0x5F: return ascii - 0x40
+        case 0x2F: return 0x1F
         case 0x3F: return 0x7F
         default: return nil
         }
