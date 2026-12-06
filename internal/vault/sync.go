@@ -18,7 +18,7 @@ func (s *Store) ExportSyncBundle(sourceDevice string) (models.SyncBundle, error)
 		return models.SyncBundle{}, errVaultClosed
 	}
 	if s.locked {
-		return models.SyncBundle{}, errors.New("配置文件已锁定，请先解锁后再同步")
+		return models.SyncBundle{}, errVaultLocked
 	}
 	servers := make([]models.ServerConfig, len(s.data.Servers))
 	for i, srv := range s.data.Servers {
@@ -61,7 +61,7 @@ func (s *Store) ImportSyncBundle(bundle models.SyncBundle, mode string) (models.
 		return models.SyncImportSummary{}, errVaultClosed
 	}
 	if s.locked {
-		return models.SyncImportSummary{}, errors.New("配置文件已锁定，请先解锁后再同步")
+		return models.SyncImportSummary{}, errVaultLocked
 	}
 	if bundle.SchemaVersion < 1 || bundle.SchemaVersion > 2 {
 		return models.SyncImportSummary{}, errors.New("版本不兼容，请将两端升级至最新版本")
