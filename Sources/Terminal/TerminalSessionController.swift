@@ -8,7 +8,8 @@ enum TerminalSpecialKey: String, CaseIterable, Sendable {
 final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     private static let frameCoalesceNs: UInt64 = 8_000_000 // ~120Hz ProMotion frame budget
 
-    private(set) var sessionId: String
+    private var _sessionId: String
+    var sessionId: String { ioLock.lock(); defer { ioLock.unlock() }; return _sessionId }
     let buffer: TerminalBuffer
     let touchEngine: TouchCursorEngine
 
@@ -33,7 +34,9 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     private var parser: AnsiParser!
     private let highlighter = KeywordHighlighter.Session()
     private var pendingUTF8Tail = Data()
-    private var keywordHighlightEnabled: () -> Bool
+    private var stagedCwds: [String] = []
+    private var stagedReplies: [Data] = []
+    private let keywordHighlightEnabled: () -> Bool
     private var onCwdDetected: (String) -> Void
     private var onInputLineChanged: (String) -> Void
     private var sendDataHandler: (Data) -> Void
@@ -50,7 +53,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         onInputLineChanged: @escaping (String) -> Void = { _ in },
         onSendData: @escaping (Data) -> Void = { _ in }
     ) {
-        self.sessionId = sessionId
+        self._sessionId = sessionId
         let buf = TerminalBuffer(initialCols: initialCols, initialRows: initialRows)
         self.buffer = buf; self.touchEngine = TouchCursorEngine()
         self.snapshot = buf.snapshot(scrollOffset: 0)
@@ -60,50 +63,61 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         self.sendDataHandler = onSendData
         self.parser = AnsiParser(
             buffer: buf,
-            onCwdChanged: { [weak self] path in self?.invokeCwdDetected(path) },
-            onReply: { [weak self] reply in if let d = reply.data(using: .utf8) { self?.invokeSendData(d) } }
+            onCwdChanged: { [weak self] path in self?.stagedCwds.append(path) },
+            onReply: { [weak self] reply in if let d = reply.data(using: .utf8), !d.isEmpty { self?.stagedReplies.append(d) } }
         )
     }
 
     deinit { badgeClearWorkItem?.cancel() }
     private func invokeSendData(_ data: Data) { ioLock.lock(); let fn = sendDataHandler; ioLock.unlock(); fn(data) }
-    private func invokeCwdDetected(_ path: String) { ioLock.lock(); let fn = onCwdDetected; ioLock.unlock(); fn(path) }
     private func invokeInputLineChanged(_ line: String) { ioLock.lock(); let fn = onInputLineChanged; ioLock.unlock(); fn(line) }
+
+    private func unlockAndDispatchParserCallbacks() {
+        let cwds = stagedCwds; let replies = stagedReplies
+        if !stagedCwds.isEmpty { stagedCwds.removeAll(keepingCapacity: true) }
+        if !stagedReplies.isEmpty { stagedReplies.removeAll(keepingCapacity: true) }
+        let cwdFn = onCwdDetected; let sendFn = sendDataHandler
+        ioLock.unlock()
+        for path in cwds { cwdFn(path) }
+        for reply in replies { sendFn(reply) }
+    }
 
     func rebindSession(
         newSessionId: String, onSendData: @escaping (Data) -> Void,
         onCwdDetected: @escaping (String) -> Void, onInputLineChanged: @escaping (String) -> Void = { _ in }
     ) {
         ioLock.lock()
-        self.sessionId = newSessionId; self.sendDataHandler = onSendData
+        self._sessionId = newSessionId; self.sendDataHandler = onSendData
         self.onCwdDetected = onCwdDetected; self.onInputLineChanged = onInputLineChanged
         ioLock.unlock()
     }
 
     func feedRemoteData(_ data: Data) {
         guard !data.isEmpty else { return }
+        let highlightOn = keywordHighlightEnabled()
         ioLock.lock()
         let completeBytes = Self.extractCompleteUTF8Prefix(chunk: data, pendingTail: &pendingUTF8Tail)
         if !completeBytes.isEmpty {
-            if !keywordHighlightEnabled() && highlighter.peekPending().isEmpty {
+            if !highlightOn && highlighter.peekPending().isEmpty {
                 parser.feed(completeBytes)
             } else {
-                feedDecodedUnlocked(String(decoding: completeBytes, as: UTF8.self), rawBytesFallback: completeBytes)
+                feedDecodedUnlocked(String(decoding: completeBytes, as: UTF8.self), rawBytesFallback: completeBytes, highlightOn: highlightOn)
             }
         }
-        ioLock.unlock()
+        unlockAndDispatchParserCallbacks()
         scheduleSnapshotPublish(immediate: false)
     }
 
     func onRemoteOutput(_ rawText: String) {
         guard !rawText.isEmpty else { return }
+        let highlightOn = keywordHighlightEnabled()
         ioLock.lock()
-        feedDecodedUnlocked(rawText, rawBytesFallback: Data(rawText.utf8))
-        ioLock.unlock()
+        feedDecodedUnlocked(rawText, rawBytesFallback: Data(rawText.utf8), highlightOn: highlightOn)
+        unlockAndDispatchParserCallbacks()
         scheduleSnapshotPublish(immediate: false)
     }
 
-    private func feedDecodedUnlocked(_ rawText: String, rawBytesFallback: Data) {
+    private func feedDecodedUnlocked(_ rawText: String, rawBytesFallback: Data, highlightOn: Bool) {
         let pendingPrefix = highlighter.peekPending().isEmpty ? parser.pendingEscapePrefix() : highlighter.peekPending()
         let combinedCheck = pendingPrefix.isEmpty ? rawText : (pendingPrefix + rawText)
         let skipHighlight = buffer.isAltScreen || TerminalModes.containsAltScreenEnter(combinedCheck)
@@ -111,7 +125,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
             let flushed = highlighter.flushAndReset()
             if !flushed.isEmpty { parser.feed(flushed) }
             parser.feed(rawBytesFallback)
-        } else if keywordHighlightEnabled() {
+        } else if highlightOn {
             let highlighted = highlighter.highlight(rawText)
             if !highlighted.isEmpty { parser.feed(highlighted) }
         } else {
@@ -124,11 +138,13 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     func resetForReconnect(notice: String? = nil) {
         ioLock.lock()
         pendingUTF8Tail.removeAll()
+        stagedCwds.removeAll(keepingCapacity: true)
+        stagedReplies.removeAll(keepingCapacity: true)
         highlighter.reset()
         buffer.synchronizedBuffer { parser.reset() }
         buffer.resetForReconnect()
         if let notice, !notice.isEmpty { parser.feed(notice) }
-        ioLock.unlock()
+        unlockAndDispatchParserCallbacks()
         DispatchQueue.main.async { [weak self] in
             self?.currentInputLine = ""
             self?.selection = nil
