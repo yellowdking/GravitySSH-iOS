@@ -137,7 +137,14 @@ func dialViaProxy(ctx context.Context, p models.ProxyConfig, targetAddr string, 
 	}
 }
 
+func hasHTTPHeaderCtl(s string) bool {
+	return strings.ContainsAny(s, "\r\n\x00")
+}
+
 func dialHTTPConnect(ctx context.Context, proxyAddr, username, password, targetAddr string, timeout time.Duration) (net.Conn, error) {
+	if hasHTTPHeaderCtl(proxyAddr) || hasHTTPHeaderCtl(targetAddr) {
+		return nil, errors.New("代理或目标地址包含非法控制字符")
+	}
 	conn, err := dialDirect(ctx, proxyAddr, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("无法连接 HTTP 代理 %s: %w", proxyAddr, err)
@@ -157,17 +164,31 @@ func dialHTTPConnect(ctx context.Context, proxyAddr, username, password, targetA
 		_ = conn.Close()
 	})
 
-	var reqBuilder strings.Builder
-	reqBuilder.WriteString(fmt.Sprintf("CONNECT %s HTTP/1.1\r\n", targetAddr))
-	reqBuilder.WriteString(fmt.Sprintf("Host: %s\r\n", targetAddr))
-	reqBuilder.WriteString("Proxy-Connection: Keep-Alive\r\n")
+	reqBuf := make([]byte, 0, 128+len(targetAddr)*2+len(username)+len(password))
+	reqBuf = append(reqBuf, "CONNECT "...)
+	reqBuf = append(reqBuf, targetAddr...)
+	reqBuf = append(reqBuf, " HTTP/1.1\r\nHost: "...)
+	reqBuf = append(reqBuf, targetAddr...)
+	reqBuf = append(reqBuf, "\r\nProxy-Connection: Keep-Alive\r\n"...)
 	if username != "" || password != "" {
-		cred := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
-		reqBuilder.WriteString(fmt.Sprintf("Proxy-Authorization: Basic %s\r\n", cred))
+		rawCred := make([]byte, 0, len(username)+1+len(password))
+		rawCred = append(rawCred, username...)
+		rawCred = append(rawCred, ':')
+		rawCred = append(rawCred, password...)
+		encLen := base64.StdEncoding.EncodedLen(len(rawCred))
+		b64Cred := make([]byte, encLen)
+		base64.StdEncoding.Encode(b64Cred, rawCred)
+		clear(rawCred)
+		reqBuf = append(reqBuf, "Proxy-Authorization: Basic "...)
+		reqBuf = append(reqBuf, b64Cred...)
+		clear(b64Cred)
+		reqBuf = append(reqBuf, "\r\n"...)
 	}
-	reqBuilder.WriteString("\r\n")
+	reqBuf = append(reqBuf, "\r\n"...)
 
-	if _, err := io.WriteString(conn, reqBuilder.String()); err != nil {
+	_, writeErr := conn.Write(reqBuf)
+	clear(reqBuf)
+	if writeErr != nil {
 		stopped := stopCancel()
 		_ = conn.Close()
 		if !stopped || ctx.Err() != nil {
@@ -176,7 +197,7 @@ func dialHTTPConnect(ctx context.Context, proxyAddr, username, password, targetA
 			}
 			return nil, context.Canceled
 		}
-		return nil, fmt.Errorf("发送 HTTP CONNECT 请求失败: %w", err)
+		return nil, fmt.Errorf("发送 HTTP CONNECT 请求失败: %w", writeErr)
 	}
 
 	br := bufio.NewReader(conn)
