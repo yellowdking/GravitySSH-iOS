@@ -321,6 +321,24 @@ struct SyncCountdownLabel: View {
 }
 
 enum SyncFormatters {
+    private static let fmtLock = NSLock()
+    private static let shortEpochFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+    private static let isoFracFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlainFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
     static func roomCode(_ raw: String) -> String {
         let clean = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -348,19 +366,17 @@ enum SyncFormatters {
     static func shortEpoch(_ epoch: Int64) -> String {
         guard epoch > 0 else { return "--" }
         let sec = epoch > 10_000_000_000 ? TimeInterval(epoch) / 1000.0 : TimeInterval(epoch)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: sec))
+        fmtLock.lock()
+        defer { fmtLock.unlock() }
+        return shortEpochFormatter.string(from: Date(timeIntervalSince1970: sec))
     }
 
     static func parseISODate(_ raw: String) -> Date? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let frac = ISO8601DateFormatter()
-        frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = frac.date(from: trimmed) { return d }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: trimmed)
+        fmtLock.lock()
+        defer { fmtLock.unlock() }
+        if let d = isoFracFormatter.date(from: trimmed) { return d }
+        return isoPlainFormatter.date(from: trimmed)
     }
 }
