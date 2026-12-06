@@ -11,6 +11,11 @@ import (
 )
 
 func toServerView(sc models.ServerConfig) models.ServerView {
+	var lastConn *time.Time
+	if sc.LastConnectedAt != nil {
+		t := *sc.LastConnectedAt
+		lastConn = &t
+	}
 	return models.ServerView{
 		ID:          sc.ID,
 		Name:        sc.Name,
@@ -47,7 +52,7 @@ func toServerView(sc models.ServerConfig) models.ServerView {
 		Notes:             sc.Notes,
 		CreatedAt:         sc.CreatedAt,
 		UpdatedAt:         sc.UpdatedAt,
-		LastConnectedAt:   sc.LastConnectedAt,
+		LastConnectedAt:   lastConn,
 	}
 }
 
@@ -64,9 +69,19 @@ func (s *Store) ListServers() []models.ServerView {
 func (s *Store) GetServerInternal(id string) (*models.ServerConfig, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.closed {
+		return nil, errVaultClosed
+	}
+	if s.locked {
+		return nil, errVaultLocked
+	}
 	for _, srv := range s.data.Servers {
 		if srv.ID == id {
 			cp := srv
+			if cp.LastConnectedAt != nil {
+				t := *cp.LastConnectedAt
+				cp.LastConnectedAt = &t
+			}
 			return &cp, nil
 		}
 	}
@@ -347,7 +362,7 @@ func (s *Store) BindSSHKeyToServer(serverID, keyID string) error {
 		return errVaultClosed
 	}
 	if s.locked {
-		return errors.New("配置文件已锁定")
+		return errVaultLocked
 	}
 	for i := range s.data.Servers {
 		if s.data.Servers[i].ID == serverID {
