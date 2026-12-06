@@ -156,9 +156,7 @@ struct ServerEditorSheet: View {
                 AgKeyboard.dismiss()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-                guard let endFrame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-                let overlap = max(0, UIScreen.main.bounds.height - endFrame.minY)
-                let nextVisible = overlap > 60
+                let nextVisible = AgKeyboard.overlapHeight(for: note) > 60
                 if keyboardVisible != nextVisible {
                     keyboardVisible = nextVisible
                 }
