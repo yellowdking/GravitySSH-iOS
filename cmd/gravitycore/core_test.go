@@ -75,8 +75,8 @@ func TestCoreEngineVaultLifecycleLockUnlockResetAndBiometricLock(t *testing.T) {
 	if err := json.Unmarshal([]byte(initRaw), &initResp); err != nil || !initResp.OK {
 		t.Fatalf("Init failed: %s (err=%v)", initRaw, err)
 	}
-	if gotVer := eng.getAppVersion(); gotVer != "2.0.3" {
-		t.Fatalf("expected default getAppVersion() == 2.0.3, got %q", gotVer)
+	if gotVer := eng.getAppVersion(); gotVer != "2.0.4" {
+		t.Fatalf("expected default getAppVersion() == 2.0.4, got %q", gotVer)
 	}
 	if initResp.Data.Locked || initResp.Data.HasPassword {
 		t.Fatalf("expected fresh vault unlocked without password, got %+v", initResp.Data)
@@ -156,7 +156,7 @@ func TestCoreEngineSyncOverviewShortcutsAutocompleteAndSSHCache(t *testing.T) {
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "2.0.3", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "My-iPad-Pro", "2.0.4", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
@@ -279,7 +279,7 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 	eng := newCoreEngine()
 	t.Cleanup(eng.teardownExisting)
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "2.0.3", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "iPhone-16-Pro", "2.0.4", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 
@@ -372,7 +372,7 @@ func TestCoreEngineSuspendedVaultFlushCancelledBgContextAndInboxLockOrdering(t *
 	}
 
 	keyHex := newTestDeviceKeyHex(t)
-	if raw := eng.Init(dataDir, tempDir, "iPhone-Suspend-Test", "2.0.3", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := eng.Init(dataDir, tempDir, "iPhone-Suspend-Test", "2.0.4", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("Init failed: %s", raw)
 	}
 	if err := eng.bgContext().Err(); err != nil {
@@ -392,7 +392,7 @@ func TestCoreEngineSuspendedVaultFlushCancelledBgContextAndInboxLockOrdering(t *
 	// Re-open vault from disk via fresh engine without closing cleanly first to prove SetSuspended(true) flushed!
 	engVerify := newCoreEngine()
 	t.Cleanup(engVerify.teardownExisting)
-	if raw := engVerify.Init(dataDir, filepath.Join(testTempDir(t), "tmp2"), "iPhone-Verify", "2.0.3", keyHex); !strings.Contains(raw, `"ok":true`) {
+	if raw := engVerify.Init(dataDir, filepath.Join(testTempDir(t), "tmp2"), "iPhone-Verify", "2.0.4", keyHex); !strings.Contains(raw, `"ok":true`) {
 		t.Fatalf("engVerify.Init failed: %s", raw)
 	}
 	hist := callRPC[[]models.CommandRecord](t, engVerify, "listCommandHistory", `{"serverId":"srv-1","limit":10}`)
