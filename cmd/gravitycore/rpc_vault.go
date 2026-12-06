@@ -29,11 +29,7 @@ func (e *coreEngine) dispatchVaultRPC(method, payloadJSON string) (any, bool, er
 		if err := decodePayload(payloadJSON, &req); err != nil {
 			return nil, true, err
 		}
-		store, _, err := e.readyDeps()
-		if err != nil {
-			return nil, true, err
-		}
-		if err := store.Unlock(req.Password); err != nil {
+		if err := e.unlockVaultInternal(req.Password); err != nil {
 			return nil, true, err
 		}
 		return true, true, nil
@@ -52,11 +48,7 @@ func (e *coreEngine) dispatchVaultRPC(method, payloadJSON string) (any, bool, er
 		if err := decodePayload(payloadJSON, &req); err != nil {
 			return nil, true, err
 		}
-		store, _, err := e.unlockedDeps()
-		if err != nil {
-			return nil, true, err
-		}
-		if err := store.SetPassword(req.CurrentPassword, req.NewPassword); err != nil {
+		if err := e.setVaultPasswordInternal(req.CurrentPassword, req.NewPassword); err != nil {
 			return nil, true, err
 		}
 		return true, true, nil
@@ -97,6 +89,28 @@ func (e *coreEngine) dispatchVaultRPC(method, payloadJSON string) (any, bool, er
 	default:
 		return nil, false, nil
 	}
+}
+
+func (e *coreEngine) unlockVaultInternal(password string) error {
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+
+	store, _, err := e.readyDeps()
+	if err != nil {
+		return err
+	}
+	return store.Unlock(password)
+}
+
+func (e *coreEngine) setVaultPasswordInternal(currentPassword, newPassword string) error {
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+
+	store, _, err := e.unlockedDeps()
+	if err != nil {
+		return err
+	}
+	return store.SetPassword(currentPassword, newPassword)
 }
 
 func (e *coreEngine) lockVaultInternal() error {
@@ -161,6 +175,7 @@ func (e *coreEngine) resetVaultWithBackup() (string, error) {
 	if oldCancel != nil {
 		oldCancel()
 	}
+	e.inboxWg.Wait()
 	if oldSSH != nil {
 		oldSSH.CloseAll()
 	}
@@ -170,8 +185,23 @@ func (e *coreEngine) resetVaultWithBackup() (string, error) {
 	if oldStore != nil {
 		_ = oldStore.Close()
 	}
+	e.events.clear()
 
 	vaultPath := filepath.Join(dataDir, "gsshconfig", "vault.gsv")
+	restoreExisting := func() {
+		if reopened, rErr := vault.Open(vaultPath, protector); rErr == nil {
+			reSSH := sshclient.NewManager(reopened, e)
+			reSSH.SetKnownHostsPath(khPath)
+			reCtx, reCancel := context.WithCancel(context.Background())
+			e.mu.Lock()
+			e.store = reopened
+			e.sshMgr = reSSH
+			e.bgCtx = reCtx
+			e.bgCancel = reCancel
+			e.mu.Unlock()
+		}
+	}
+
 	backupPath := fmt.Sprintf("%s.bak.%d", vaultPath, time.Now().Unix())
 	for {
 		if _, statErr := os.Stat(backupPath); os.IsNotExist(statErr) {
@@ -181,11 +211,15 @@ func (e *coreEngine) resetVaultWithBackup() (string, error) {
 	}
 
 	if raw, readErr := os.ReadFile(vaultPath); readErr == nil {
-		if writeErr := os.WriteFile(backupPath, raw, 0o600); writeErr != nil {
+		writeErr := os.WriteFile(backupPath, raw, 0o600)
+		clear(raw)
+		if writeErr != nil {
+			restoreExisting()
 			return "", fmt.Errorf("备份保险库失败: %w", writeErr)
 		}
 		_ = os.Remove(vaultPath)
 	} else if !os.IsNotExist(readErr) {
+		restoreExisting()
 		return "", fmt.Errorf("读取旧保险库失败: %w", readErr)
 	}
 	_ = os.Remove(vaultPath + ".bak")

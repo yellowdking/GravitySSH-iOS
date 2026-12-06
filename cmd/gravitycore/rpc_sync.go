@@ -8,7 +8,7 @@ import (
 )
 
 func (e *coreEngine) cancelAllSyncOnLock() {
-	e.inboxEpoch.Add(1)
+	e.bumpInboxEpochAndStopRefresh()
 	if e.syncMgr != nil {
 		e.syncMgr.CloseAllOnLock()
 	}
@@ -91,7 +91,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
-		e.inboxEpoch.Add(1)
+		e.bumpInboxEpoch()
 		st, err := e.syncMgr.SetCustomRelay(store, req.RawURI)
 		return st, true, err
 
@@ -127,7 +127,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
-		e.inboxEpoch.Add(1)
+		e.bumpInboxEpoch()
 		items, err := e.syncMgr.ListInbox(e.bgContext(), store)
 		if items == nil {
 			items = []models.SyncInboxItem{}
@@ -179,7 +179,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
-		e.inboxEpoch.Add(1)
+		e.bumpInboxEpoch()
 		sum, err := e.syncMgr.ApplyInboxItem(e.bgContext(), store, req.ItemID, req.ImportMode)
 		return sum, true, err
 
@@ -194,7 +194,7 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		if err != nil {
 			return nil, true, err
 		}
-		e.inboxEpoch.Add(1)
+		e.bumpInboxEpoch()
 		return true, true, e.syncMgr.DismissInboxItem(e.bgContext(), store, req.ItemID)
 
 	case "revokeSyncDevice":

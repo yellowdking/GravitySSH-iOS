@@ -294,6 +294,10 @@ func (r *CommandRecorder) FeedInput(data []byte) []string {
 		s = s[size:]
 
 		if r.inEsc {
+			if rn == 0x1b {
+				r.escSeq.Reset()
+				continue
+			}
 			r.escSeq.WriteRune(rn)
 			seq := r.escSeq.String()
 			if isEscapeSequenceDone(seq) {
