@@ -17,6 +17,9 @@ struct SyncRelayCardView: View {
     @State private var showRenameSheet = false
     @State private var isPinging = false
     @State private var isSavingRelay = false
+    @State private var tapCounter = RelayUnlockTapCounter()
+    @State private var showUnlockDialog = false
+    @State private var unlockCode = ""
 
     private var relay: SyncRelayStatus {
         vm.syncOverview.relay
@@ -27,7 +30,14 @@ struct SyncRelayCardView: View {
     }
 
     private var relayTitle: String {
-        isCustomRelay ? "自定义中继" : "官方默认中继"
+        switch relay.mode {
+        case "custom":
+            return "自定义中继"
+        case "default":
+            return "官方默认中继"
+        default:
+            return "未配置中继"
+        }
     }
 
     private var customHostSubtitle: String? {
@@ -49,19 +59,33 @@ struct SyncRelayCardView: View {
         AgCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "network")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(AgPalette.cyan)
+                    HStack(spacing: 8) {
+                        Image(systemName: "network")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(AgPalette.cyan)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(relayTitle)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(AgPalette.textPrimary)
-                        if let sub = customHostSubtitle {
-                            Text(sub)
-                                .font(AgFont.mono(12))
-                                .foregroundColor(AgPalette.textMuted)
-                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(relayTitle)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(AgPalette.textPrimary)
+                            if let sub = customHostSubtitle {
+                                Text(sub)
+                                    .font(AgFont.mono(12))
+                                    .foregroundColor(AgPalette.textMuted)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard relay.mode != "default" else {
+                            tapCounter.reset()
+                            return
+                        }
+                        if tapCounter.registerTap() {
+                            AgHaptics.selectionTick()
+                            unlockCode = ""
+                            showUnlockDialog = true
                         }
                     }
 
@@ -184,6 +208,23 @@ struct SyncRelayCardView: View {
             }
             .presentationDetents([.height(250), .medium])
         }
+        .alert("启用官方中继", isPresented: $showUnlockDialog) {
+            SecureField("请输入口令", text: $unlockCode)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+            Button("取消", role: .cancel) {
+                unlockCode = ""
+            }
+            Button("确定") {
+                let submitted = unlockCode
+                unlockCode = ""
+                Task {
+                    if await vm.unlockOfficialRelay(submitted) {
+                        customUriInput = ""
+                    }
+                }
+            }
+        }
     }
 
     private var expandedConfigSection: some View {
@@ -233,7 +274,7 @@ struct SyncRelayCardView: View {
                         Task { await vm.resetDefaultRelay() }
                     }
                 } label: {
-                    Text("恢复官方默认中继")
+                    Text(relay.officialUnlocked ? "恢复官方默认中继" : "清除自定义中继")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(AgPalette.amber)
                         .frame(maxWidth: .infinity)
