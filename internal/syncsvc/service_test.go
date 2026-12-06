@@ -379,10 +379,10 @@ func TestBuiltInRelayAndFormatSyncErrorMinimalistCopy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuiltInRelayProfile failed: %v", err)
 	}
-	if prof.Endpoint != "https://43.155.231.14:54843" {
+	if prof.Endpoint != "https://62.234.66.51:36125" {
 		t.Fatalf("unexpected default endpoint: %s", prof.Endpoint)
 	}
-	if len(prof.SPKIPins) != 1 || prof.SPKIPins[0] != "f7757f3863cfd16d6f3c92c36d48d12fc500058f42a8946987056f6263335da8" {
+	if len(prof.SPKIPins) != 1 || prof.SPKIPins[0] != "18f6783428fa59c878547fdd29b5de971c8b67d8ba5c129bcad3234568a32b27" {
 		t.Fatalf("unexpected default SPKI pins: %+v", prof.SPKIPins)
 	}
 
