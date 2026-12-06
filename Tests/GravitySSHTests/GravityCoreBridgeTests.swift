@@ -174,6 +174,22 @@ final class GravityCoreBridgeTests: XCTestCase {
 
     @MainActor
     func testSyncPreviewFailurePreservesPendingStateAndInboxSeqUpdates() async throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("gssh-syncprev-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = rootDir.appendingPathComponent("data", isDirectory: true)
+        let tempDir = rootDir.appendingPathComponent("tmp", isDirectory: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        _ = try await GravityCoreBridge.shared.initialize(
+            dataDir: dataDir.path,
+            tempDir: tempDir.path,
+            deviceName: "XCTest-Sync",
+            appVersion: "2.0.2",
+            deviceKeyHex: String(repeating: "d8", count: 32)
+        )
+
         let vm = AppViewModel()
         let preview = SyncReceivePreview(previewId: "missing-preview-id", serverCount: 1)
         vm.pendingSyncPreview = preview
@@ -181,11 +197,20 @@ final class GravityCoreBridgeTests: XCTestCase {
         XCTAssertFalse(previewOK)
         XCTAssertEqual(vm.pendingSyncPreview?.previewId, "missing-preview-id")
 
+        // Offline fast-fail via empty itemId & locked vault (never dials external default relay in CI)
+        let emptyItem = SyncInboxItem(itemId: "   ", msgId: "m-empty")
+        vm.pendingInboxItemForPreview = emptyItem
+        let emptyInboxOK = await vm.applyInboxItem(itemId: emptyItem.itemId, mode: "merge")
+        XCTAssertFalse(emptyInboxOK)
+        XCTAssertEqual(vm.pendingInboxItemForPreview?.itemId, "   ")
+
+        let _: Bool? = try? await GravityCoreBridge.shared.callEmpty("lockVault")
         let inboxItem = SyncInboxItem(itemId: "missing-inbox-id", msgId: "m-1")
         vm.pendingInboxItemForPreview = inboxItem
         let inboxOK = await vm.applyInboxItem(itemId: inboxItem.itemId, mode: "merge")
         XCTAssertFalse(inboxOK)
         XCTAssertEqual(vm.pendingInboxItemForPreview?.itemId, "missing-inbox-id")
+        let _: Bool? = try? await GravityCoreBridge.shared.call("unlockVault", ["password": ""])
 
         let seqBefore = vm.syncInboxSeq
         let inboxJSON = """
@@ -275,19 +300,29 @@ final class GravityCoreBridgeTests: XCTestCase {
         vm.handleCoreEvent(staleProg)
         XCTAssertTrue(vm.activeTransfers.isEmpty)
 
-        // Rebind session handlers safely and verify new callbacks receive output
+        // Rebind session handlers safely and verify OSC 7 + DSR/DA replies + re-entrant callbacks never deadlock ioLock
         var reboundSent: [String] = []
         var reboundCwd: [String] = []
-        let ctrl = TerminalSessionController(sessionId: "old-s", initialCols: 40, initialRows: 10, keywordHighlightEnabled: { false })
+        var observedSessionIds: [String] = []
+        let ctrl = TerminalSessionController(sessionId: "old-s", initialCols: 40, initialRows: 10, keywordHighlightEnabled: { true })
         ctrl.rebindSession(
             newSessionId: "new-s",
-            onSendData: { reboundSent.append(String(decoding: $0, as: UTF8.self)) },
-            onCwdDetected: { reboundCwd.append($0) }
+            onSendData: { [weak ctrl] data in
+                if let sid = ctrl?.sessionId { observedSessionIds.append(sid) }
+                reboundSent.append(String(decoding: data, as: UTF8.self))
+            },
+            onCwdDetected: { [weak ctrl] path in
+                if let sid = ctrl?.sessionId { observedSessionIds.append(sid) }
+                reboundCwd.append(path)
+            }
         )
         XCTAssertEqual(ctrl.sessionId, "new-s")
         ctrl.sendText("ls")
-        ctrl.onRemoteOutput("\u{1B}]7;file://host/srv/app\u{07}")
-        XCTAssertEqual(reboundSent, ["ls"])
-        XCTAssertEqual(reboundCwd, ["/srv/app"])
+        ctrl.onRemoteOutput("\u{1B}]7;file://host/srv/app\u{07}\u{1B}[3;5H\u{1B}[6n")
+        ctrl.feedRemoteData(Data("\u{1B}]7;file://host/var/log\u{07}\u{1B}[5n\u{1B}[c".utf8))
+        ctrl.resetForReconnect(notice: "\u{1B}]7;file://host/home/ops\u{07}")
+        XCTAssertEqual(reboundSent, ["ls", "\u{1B}[3;5R", "\u{1B}[0n", "\u{1B}[?62;c"])
+        XCTAssertEqual(reboundCwd, ["/srv/app", "/var/log", "/home/ops"])
+        XCTAssertTrue(observedSessionIds.allSatisfy { $0 == "new-s" })
     }
 }
