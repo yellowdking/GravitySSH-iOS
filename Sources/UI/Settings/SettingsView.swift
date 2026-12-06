@@ -8,6 +8,9 @@ enum SettingsRoute: Hashable {
 
 enum RelayDisplayFormatter {
     static func summary(for relay: SyncRelayStatus) -> String {
+        if relay.mode == "disabled" {
+            return "未配置中继"
+        }
         guard relay.mode == "custom" else {
             return "官方默认中继"
         }
@@ -52,7 +55,14 @@ struct SettingsView: View {
     @State private var isDraggingFontSlider = false
 
     private var syncSubtitle: String {
-        RelayDisplayFormatter.summary(for: vm.syncOverview.relay)
+        switch vm.syncOverview.relay.mode {
+        case "custom":
+            return "自定义中继"
+        case "default":
+            return "官方默认中继"
+        default:
+            return "未配置中继"
+        }
     }
 
     private var shortcutSubtitle: String {
@@ -61,7 +71,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = vm.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.0.2" }
+        if trimmed.isEmpty { return "v2.0.3" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
