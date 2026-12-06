@@ -640,3 +640,72 @@ func TestWatchInboxLifecycleAndWrappedURI(t *testing.T) {
 		t.Fatal("expected StopWatchInbox to stay stopped across Resume/Restart")
 	}
 }
+
+func TestReadyPreviewCancelAndMultiEvictionPurgesStagedPreviews(t *testing.T) {
+	var mu sync.Mutex
+	cleared := make(map[string]int)
+	mgr := NewManager(nil, nil)
+	mgr.SetPreviewClearer(func(previewID string) {
+		mu.Lock()
+		cleared[previewID]++
+		mu.Unlock()
+	})
+
+	// 1. CancelFlow on ready_preview must clear Preview and transition State -> "cancelled".
+	f1 := mgr.registerFlow("receive", "responder", 1, nil)
+	mgr.updateFlow(f1, func(st *models.SyncFlowStatus) bool {
+		st.State = "ready_preview"
+		st.Preview = &models.SyncReceivePreview{PreviewID: "pv-cancel-single"}
+		return true
+	})
+	if err := mgr.CancelFlow(f1.sessionID); err != nil {
+		t.Fatalf("CancelFlow failed: %v", err)
+	}
+	st1, err := mgr.GetFlowStatus(f1.sessionID)
+	if err != nil {
+		t.Fatalf("GetFlowStatus failed: %v", err)
+	}
+	if st1.State != "cancelled" || st1.Preview != nil {
+		t.Fatalf("expected ready_preview flow to become cancelled with nil Preview, got %+v", st1)
+	}
+
+	// 2. cancelAllFlows on ready_preview must clear Preview and transition State -> "cancelled".
+	f2 := mgr.registerFlow("receive", "responder", 1, nil)
+	mgr.updateFlow(f2, func(st *models.SyncFlowStatus) bool {
+		st.State = "ready_preview"
+		st.Preview = &models.SyncReceivePreview{PreviewID: "pv-cancel-all"}
+		return true
+	})
+	mgr.cancelAllFlows("保险库已锁定")
+	snap2 := f2.snapshot()
+	if snap2.State != "cancelled" || snap2.Preview != nil || snap2.Message != "保险库已锁定" {
+		t.Fatalf("expected cancelAllFlows to transition ready_preview -> cancelled, got %+v", snap2)
+	}
+
+	// 3. Multi-eviction in registerFlow when len(m.flows) > maxTrackedFlows must clear every evicted preview ID.
+	mgr.flowMu.Lock()
+	for i := 0; i < maxTrackedFlows+2; i++ {
+		id := fmt.Sprintf("pre-evict-%02d", i)
+		pvID := fmt.Sprintf("pv-evict-%02d", i)
+		mgr.flows[id] = &flowSession{
+			sessionID: id,
+			createdAt: time.Now().Add(time.Duration(i) * time.Millisecond),
+			status: models.SyncFlowStatus{
+				SessionID: id,
+				State:     "ready_preview",
+				Preview:   &models.SyncReceivePreview{PreviewID: pvID},
+			},
+		}
+	}
+	mgr.flowMu.Unlock()
+
+	_ = mgr.registerFlow("receive", "responder", 1, nil)
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, wantID := range []string{"pv-cancel-single", "pv-cancel-all", "pv-evict-00", "pv-evict-01", "pv-evict-02"} {
+		if cleared[wantID] != 1 {
+			t.Fatalf("expected preview %q cleared once, got %d (all=%v)", wantID, cleared[wantID], cleared)
+		}
+	}
+}
