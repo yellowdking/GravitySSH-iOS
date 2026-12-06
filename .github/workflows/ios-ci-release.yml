@@ -398,3 +398,33 @@ jobs:
           files: |
             dist/*.ipa
             dist/SHA256SUMS.txt
+
+      - name: Purge Pre-v2.0.4 Legacy Releases & Tags
+        if: steps.check.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          re_v1='^v1\.'
+          re_v2='^v2\.0\.[0-3]($|-)'
+
+          while IFS= read -r tag; do
+            tag="${tag%$'\r'}"
+            [ -z "$tag" ] && continue
+            [ "$tag" = "$CURRENT_TAG" ] && continue
+            if [[ "$tag" =~ $re_v1 || "$tag" =~ $re_v2 ]]; then
+              echo "Purging legacy GitHub Release and tag: ${tag}"
+              gh release delete "$tag" --cleanup-tag --yes || true
+            fi
+          done < <(gh release list --limit 100 --json tagName --jq '.[].tagName' || true)
+
+          while IFS= read -r tag; do
+            tag="${tag%$'\r'}"
+            [ -z "$tag" ] && continue
+            [ "$tag" = "$CURRENT_TAG" ] && continue
+            if [[ "$tag" =~ $re_v1 || "$tag" =~ $re_v2 ]]; then
+              echo "Purging orphan legacy Git tag: ${tag}"
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" || true
+            fi
+          done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/tags" --jq '.[].name' || true)
