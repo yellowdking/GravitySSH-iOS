@@ -71,7 +71,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = vm.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.0.3" }
+        if trimmed.isEmpty { return "v2.0.4" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
