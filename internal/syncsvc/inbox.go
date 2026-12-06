@@ -215,6 +215,10 @@ func (m *Manager) pauseWatchForRestart(store *vault.Store) (bool, context.Contex
 
 // ApplyInboxItem downloads & verifies part_id=1 via FetchParcel, imports into vault.Store, and ACK-burns the relay item.
 func (m *Manager) ApplyInboxItem(ctx context.Context, store *vault.Store, itemID, importMode string) (models.SyncImportSummary, error) {
+	cleanID := strings.TrimSpace(itemID)
+	if cleanID == "" {
+		return models.SyncImportSummary{}, errors.New("收件箱条目 ID 不能为空")
+	}
 	cleanMode := strings.ToLower(strings.TrimSpace(importMode))
 	if cleanMode == "" {
 		cleanMode = "merge"
@@ -232,7 +236,7 @@ func (m *Manager) ApplyInboxItem(ctx context.Context, store *vault.Store, itemID
 	defer cancel()
 
 	var summary models.SyncImportSummary
-	_, err = cli.FetchParcel(fetchCtx, strings.TrimSpace(itemID), func(p envelope.ReceivedParcel) error {
+	_, err = cli.FetchParcel(fetchCtx, cleanID, func(p envelope.ReceivedParcel) error {
 		bundle, decErr := DecodeReceivedParcel(p)
 		if decErr != nil {
 			return decErr
