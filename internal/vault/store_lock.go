@@ -26,6 +26,7 @@ func clearVaultDataSecrets(d *models.VaultData) {
 	d.Shortcuts = []models.CommandShortcut{}
 	d.Templates = []models.BuiltinTemplate{}
 	d.History = []models.CommandRecord{}
+	d.Settings.SyncRelayURL = ""
 
 	d.Sync.MasterSeedB64U = ""
 	d.Sync.LocalLabel = ""
@@ -81,7 +82,7 @@ func (s *Store) Lock() error {
 		return errVaultClosed
 	}
 	if !s.hasPassword {
-		return errors.New("未设置解锁密码，无法手动锁定配置文件")
+		return errors.New("未设置主密码，无法手动锁定")
 	}
 	return s.lockInternalLocked()
 }
@@ -134,23 +135,49 @@ func (s *Store) Unlock(password string) error {
 		return nil
 	}
 	if s.hasPassword && password == "" {
-		return errors.New("请输入配置解锁密码")
+		return errors.New("请输入主密码")
 	}
 
-	raw, err := os.ReadFile(s.filePath)
-	if err != nil {
-		return fmt.Errorf("读取配置文件失败: %w", err)
-	}
 	pw := password
 	if !s.hasPassword {
 		pw = ""
 	}
-	plain, pwSalt, pwKey, err := s.enc.OpenWithPasswordAndKey(raw, pw)
+	tryDecrypt := func(blob []byte) ([]byte, []byte, []byte, error) {
+		return s.enc.OpenWithPasswordAndKey(blob, pw)
+	}
+
+	bakPath := vaultBackupPath(s.filePath)
+	raw, err := os.ReadFile(s.filePath)
+	var plain, pwSalt, pwKey []byte
+	recoveredFromBak := false
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if bakRaw, bakErr := os.ReadFile(bakPath); bakErr == nil && len(bakRaw) > 0 {
+				raw = bakRaw
+				recoveredFromBak = true
+				err = nil
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("读取保险库失败: %w", err)
+		}
+	}
+
+	plain, pwSalt, pwKey, err = tryDecrypt(raw)
+	if err != nil && !errors.Is(err, crypto.ErrWrongPassword) && !recoveredFromBak {
+		if bakRaw, bakErr := os.ReadFile(bakPath); bakErr == nil && len(bakRaw) > 0 {
+			if p2, s2, k2, err2 := tryDecrypt(bakRaw); err2 == nil {
+				plain, pwSalt, pwKey, err = p2, s2, k2, nil
+				raw = bakRaw
+				recoveredFromBak = true
+			}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, crypto.ErrWrongPassword) {
-			return errors.New("解锁密码不正确，请重试")
+			return errors.New("主密码错误")
 		}
-		return fmt.Errorf("解密配置文件失败: %w", err)
+		return fmt.Errorf("解密保险库失败: %w", err)
 	}
 	defer clear(plain)
 
@@ -158,7 +185,10 @@ func (s *Store) Unlock(password string) error {
 	if err := json.Unmarshal(plain, &loaded); err != nil {
 		clear(pwKey)
 		clear(pwSalt)
-		return fmt.Errorf("解析配置文件失败: %w", err)
+		return fmt.Errorf("解析保险库失败: %w", err)
+	}
+	if recoveredFromBak {
+		_ = writeFileAtomic(s.filePath, raw)
 	}
 	normalizeVault(&loaded)
 	clear(s.pwKey)
@@ -182,7 +212,7 @@ func (s *Store) SetPassword(currentPassword, newPassword string) error {
 		return errVaultClosed
 	}
 	if s.locked {
-		return errors.New("请先解锁配置文件后再修改密码")
+		return errors.New("请先解锁保险库")
 	}
 
 	if s.hasPassword {
