@@ -128,6 +128,7 @@ final class KeychainMasterKeyStore: @unchecked Sendable {
             return existing
         }
         var bytes = [UInt8](repeating: 0, count: 32)
+        defer { for i in bytes.indices { bytes[i] = 0 } }
         let st = SecRandomCopyBytes(kSecRandomDefault, 32, &bytes)
         guard st == errSecSuccess else {
             throw NSError(
@@ -227,7 +228,8 @@ final class KeychainMasterKeyStore: @unchecked Sendable {
     @discardableResult
     func saveBiometricMasterPassword(_ password: String) -> Bool {
         clearBiometricMasterPassword()
-        guard !password.isEmpty, let pwData = password.data(using: .utf8) else { return false }
+        guard !password.isEmpty, var pwData = password.data(using: .utf8) else { return false }
+        defer { pwData.resetBytes(in: 0..<pwData.count) }
         var cfError: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(
             nil,
@@ -281,11 +283,12 @@ final class KeychainMasterKeyStore: @unchecked Sendable {
                 ]
                 var result: CFTypeRef?
                 let status = SecItemCopyMatching(query as CFDictionary, &result)
-                if status == errSecSuccess,
-                   let data = result as? Data,
-                   let password = String(data: data, encoding: .utf8) {
-                    continuation.resume(returning: password)
-                    return
+                if status == errSecSuccess, var data = result as? Data {
+                    defer { data.resetBytes(in: 0..<data.count) }
+                    if let password = String(data: data, encoding: .utf8) {
+                        continuation.resume(returning: password)
+                        return
+                    }
                 }
                 if status == errSecItemNotFound {
                     let deleteQuery: [String: Any] = [
