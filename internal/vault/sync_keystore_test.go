@@ -22,7 +22,7 @@ func TestVaultSchemaV6LegacyRelayMigrationAndSecretIsolation(t *testing.T) {
 
 	// 1. Legacy v5 vault with bare gssh-sync-v2 URL -> must clear SyncRelayURL and leave CustomRelay nil.
 	barePath := filepath.Join(testTempDir(t), "legacy_bare.gsv")
-	bareRaw := []byte(`{"version":5,"settings":{"syncRelayUrl":"https://43.155.231.14:54843"}}`)
+	bareRaw := []byte(`{"version":5,"settings":{"syncRelayUrl":"https://198.51.100.1:54843"}}`)
 	bareSealed, err := enc.Seal(bareRaw)
 	if err != nil {
 		t.Fatalf("seal bare legacy vault: %v", err)
@@ -363,7 +363,7 @@ func TestV050MinSeenAtCacheEvictionConsistencyAndDeviceCardFields(t *testing.T) 
 		KEMPK:                strings.Repeat("K", 43),
 		IssuedAt:             1710000000,
 		CardSig:              strings.Repeat("C", 86),
-		RelayOrigin:          "https://43.155.231.14:54843",
+		RelayOrigin:          "https://62.234.66.51:36125",
 		RelayID:              "rel_official",
 		MailboxID:            strings.Repeat("b2", 16),
 		OutboundDepositToken: "dep_tok_active",
