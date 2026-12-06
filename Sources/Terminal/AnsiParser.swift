@@ -21,6 +21,7 @@ final class AnsiParser: @unchecked Sendable {
     private var g0DecGraphics: Bool = false
     private var g1DecGraphics: Bool = false
     private var useG1: Bool = false
+    private var pendingCwds: [String] = []
     private var pendingReplies: [String] = []
 
     private var utf8Acc: UInt32 = 0
@@ -46,6 +47,7 @@ final class AnsiParser: @unchecked Sendable {
         oscBuf.removeAll(keepingCapacity: true)
         csiParamCount = 0; lastPrintedCodePoint = 0
         charsetSlot = 0; g0DecGraphics = false; g1DecGraphics = false; useG1 = false
+        pendingCwds.removeAll(keepingCapacity: true)
         pendingReplies.removeAll(keepingCapacity: true)
         utf8Acc = 0; utf8Needed = 0; utf8LowerBound = 0x80; utf8UpperBound = 0xBF
     }
@@ -71,15 +73,21 @@ final class AnsiParser: @unchecked Sendable {
 
     func feed(_ data: Data) {
         guard !data.isEmpty else { return }
+        var cwdsToEmit: [String] = []
         var repliesToSend: [String] = []
         buffer.synchronizedBuffer {
             for byte in data { feedUTF8Byte(byte) }
             buffer.touch()
+            if !pendingCwds.isEmpty {
+                cwdsToEmit = pendingCwds
+                pendingCwds.removeAll(keepingCapacity: true)
+            }
             if !pendingReplies.isEmpty {
                 repliesToSend = pendingReplies
                 pendingReplies.removeAll(keepingCapacity: true)
             }
         }
+        for path in cwdsToEmit { onCwdChanged(path) }
         if let onReply, !repliesToSend.isEmpty {
             for reply in repliesToSend { onReply(reply) }
         }
@@ -229,7 +237,7 @@ final class AnsiParser: @unchecked Sendable {
         guard let sepIdx = raw.firstIndex(of: ";") else { return }
         if raw[..<sepIdx] == "7" {
             let path = Self.parseOsc7Path(String(raw[raw.index(after: sepIdx)...]))
-            if !path.isEmpty { onCwdChanged(path) }
+            if !path.isEmpty { pendingCwds.append(path) }
         }
     }
 
