@@ -302,6 +302,10 @@ func TestCoreEngineSessionCWDTerminalDataSinkAndDeployPortValidation(t *testing.
 	if len(clearTrueResp) != 1 || clearTrueResp[0].OK {
 		t.Fatalf("unexpected deploySSHKey clearOldKeys=true response: %+v", clearTrueResp)
 	}
+	emptyInboxResp := eng.CallJSON("applyInboxSync", `{"itemId":"   ","importMode":"merge"}`)
+	if !strings.Contains(emptyInboxResp, `"ok":false`) || !strings.Contains(emptyInboxResp, "收件箱条目 ID 不能为空") {
+		t.Fatalf("expected empty applyInboxSync itemId rejection, got %s", emptyInboxResp)
+	}
 
 	// 3. buildSyncPreview must refuse caching plaintext bundles while vault is locked
 	_ = callRPC[bool](t, eng, "lockVault", `{}`)
