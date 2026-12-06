@@ -48,7 +48,7 @@ jobs:
             exit 1
           fi
           IFS='.' read -r MAJ MIN PAT <<< "${VER%%-*}"
-          BUILD_NUM=$(( ${MAJ:-1} * 10000 + ${MIN:-0} * 100 + ${PAT:-0} ))
+          BUILD_NUM=$(( ${MAJ:-2} * 10000 + ${MIN:-0} * 100 + ${PAT:-0} ))
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "tag=v$VER" >> "$GITHUB_OUTPUT"
           echo "build_num=$BUILD_NUM" >> "$GITHUB_OUTPUT"
