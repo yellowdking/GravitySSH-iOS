@@ -25,13 +25,14 @@ func cloneRelayProfilePtr(p *envelope.RelayProfile) *envelope.RelayProfile {
 
 func cloneVaultSyncState(src models.VaultSyncState) models.VaultSyncState {
 	out := models.VaultSyncState{
-		MasterSeedB64U:      src.MasterSeedB64U,
-		LocalLabel:          src.LocalLabel,
-		ReplayWatermarkTS:   src.ReplayWatermarkTS,
-		CustomRelay:         cloneRelayProfilePtr(src.CustomRelay),
-		Devices:             make(map[string]envelope.DeviceCard, len(src.Devices)),
-		PendingTokenDeletes: append([]string(nil), src.PendingTokenDeletes...),
-		SeenMsgs:            make(map[string]envelope.SeenMsgEntry, len(src.SeenMsgs)),
+		MasterSeedB64U:        src.MasterSeedB64U,
+		LocalLabel:            src.LocalLabel,
+		ReplayWatermarkTS:     src.ReplayWatermarkTS,
+		OfficialRelayUnlocked: src.OfficialRelayUnlocked,
+		CustomRelay:           cloneRelayProfilePtr(src.CustomRelay),
+		Devices:               make(map[string]envelope.DeviceCard, len(src.Devices)),
+		PendingTokenDeletes:   append([]string(nil), src.PendingTokenDeletes...),
+		SeenMsgs:              make(map[string]envelope.SeenMsgEntry, len(src.SeenMsgs)),
 	}
 	for k, v := range src.Devices {
 		out.Devices[k] = v
@@ -227,7 +228,31 @@ func (ks *VaultSyncKeyStore) mutateSync(fn func(st *models.VaultSyncState) (chan
 	return nil
 }
 
-// GetCustomRelay returns a cloned copy of VaultData.Sync.CustomRelay (or nil when using built-in default).
+// IsOfficialRelayUnlocked reports whether the built-in official relay has been explicitly unlocked in this vault.
+func (ks *VaultSyncKeyStore) IsOfficialRelayUnlocked() (bool, error) {
+	if ks == nil || ks.store == nil {
+		return false, envelope.NewError(envelope.ErrCodeKeystoreError, false, 0, "vault store is nil", nil)
+	}
+	ks.store.mu.RLock()
+	defer ks.store.mu.RUnlock()
+	if err := keystoreLockedOrClosedErr(ks.store.closed, ks.store.locked); err != nil {
+		return false, err
+	}
+	return ks.store.data.Sync.OfficialRelayUnlocked, nil
+}
+
+// SetOfficialRelayUnlocked persists the official relay unlock flag inside encrypted VaultData.Sync.
+func (ks *VaultSyncKeyStore) SetOfficialRelayUnlocked(unlocked bool) error {
+	return ks.mutateSync(func(st *models.VaultSyncState) (bool, error) {
+		if st.OfficialRelayUnlocked == unlocked {
+			return false, nil
+		}
+		st.OfficialRelayUnlocked = unlocked
+		return true, nil
+	})
+}
+
+// GetCustomRelay returns a cloned copy of VaultData.Sync.CustomRelay (or nil when not configured).
 func (ks *VaultSyncKeyStore) GetCustomRelay() (*envelope.RelayProfile, error) {
 	if ks == nil || ks.store == nil {
 		return nil, envelope.NewError(envelope.ErrCodeKeystoreError, false, 0, "vault store is nil", nil)
