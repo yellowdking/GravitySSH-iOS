@@ -22,7 +22,7 @@ final class SecurityAndModelsTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.0.2",
+            appVersion: "2.0.3",
             deviceKeyHex: deviceKeyHex
         )
         XCTAssertFalse(initState.locked)
@@ -78,8 +78,26 @@ final class SecurityAndModelsTests: XCTestCase {
             XCTAssertTrue(generatedKey.fingerprint.hasPrefix("SHA256:"))
 
             let syncOv: SyncOverview = try await GravityCoreBridge.shared.callEmpty("getSyncOverview")
-            XCTAssertEqual(syncOv.relay.mode, "default")
+            XCTAssertEqual(syncOv.relay.mode, "disabled")
+            XCTAssertFalse(syncOv.relay.officialUnlocked)
             XCTAssertFalse(syncOv.localDeviceId.isEmpty)
+
+            do {
+                let _: SyncRelayStatus = try await GravityCoreBridge.shared.call(
+                    "unlockOfficialSyncRelay",
+                    ["code": "wrong-code"]
+                )
+                XCTFail("Expected wrong official relay unlock code to fail")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, "口令错误")
+            }
+
+            let unlockedRelay: SyncRelayStatus = try await GravityCoreBridge.shared.call(
+                "unlockOfficialSyncRelay",
+                ["code": "1001xxbox"]
+            )
+            XCTAssertEqual(unlockedRelay.mode, "default")
+            XCTAssertTrue(unlockedRelay.officialUnlocked)
 
             let _: Bool = try await GravityCoreBridge.shared.call("deleteSSHKey", ["id": generatedKey.id])
         }
@@ -125,8 +143,14 @@ final class SecurityAndModelsTests: XCTestCase {
     }
 
     func testRelayDisplayFormatterRedactsSecretsAndDefault() {
+        let disabledRelay = SyncRelayStatus()
+        XCTAssertEqual(disabledRelay.mode, "disabled")
+        XCTAssertFalse(disabledRelay.officialUnlocked)
+        XCTAssertEqual(RelayDisplayFormatter.summary(for: disabledRelay), "未配置中继")
+
         let defaultRelay = SyncRelayStatus(
             mode: "default",
+            officialUnlocked: true,
             endpoint: "https://198.51.100.10:54843#k=SECRET_KEY_MATERIAL",
             redactedUri: "synctool://relay?h=198.51.100.10:54843"
         )
@@ -273,5 +297,35 @@ final class SecurityAndModelsTests: XCTestCase {
 
         let emptyNote = Notification(name: UIResponder.keyboardWillChangeFrameNotification)
         XCTAssertEqual(AgKeyboard.overlapHeight(for: emptyNote), 0)
+    }
+
+    func testRelayUnlockTapCounterSevenTapsAndWindowReset() throws {
+        var counter = RelayUnlockTapCounter()
+        for i in 1...6 {
+            XCTAssertFalse(counter.registerTap(now: Double(i) * 0.4), "Tap \(i) should not unlock yet")
+            XCTAssertEqual(counter.count, i)
+        }
+        // 7th tap within 3.0s interval triggers unlock and resets counter
+        XCTAssertTrue(counter.registerTap(now: 2.8))
+        XCTAssertEqual(counter.count, 0)
+        XCTAssertNil(counter.lastTapAt)
+
+        // Timeout (> 3.0s) resets streak back to 1
+        for i in 0..<6 {
+            XCTAssertFalse(counter.registerTap(now: 10.0 + Double(i) * 0.5))
+        }
+        XCTAssertEqual(counter.count, 6)
+        // Gap of 3.1s (> 3.0s) resets count to 1 instead of triggering 7th tap
+        XCTAssertFalse(counter.registerTap(now: 15.6))
+        XCTAssertEqual(counter.count, 1)
+        for i in 1...5 {
+            XCTAssertFalse(counter.registerTap(now: 15.6 + Double(i) * 0.3))
+        }
+        XCTAssertTrue(counter.registerTap(now: 17.4))
+
+        // Backward-compatible SyncRelayStatus JSON decoding defaults
+        let minimalRelay = try JSONDecoder().decode(SyncRelayStatus.self, from: Data("{}".utf8))
+        XCTAssertEqual(minimalRelay.mode, "disabled")
+        XCTAssertFalse(minimalRelay.officialUnlocked)
     }
 }
