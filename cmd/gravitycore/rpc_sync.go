@@ -95,6 +95,21 @@ func (e *coreEngine) dispatchSyncRPC(method, payloadJSON string) (any, bool, err
 		st, err := e.syncMgr.SetCustomRelay(store, req.RawURI)
 		return st, true, err
 
+	case "unlockOfficialSyncRelay":
+		var req struct {
+			Code string `json:"code"`
+		}
+		if err := decodePayload(payloadJSON, &req); err != nil {
+			return nil, true, err
+		}
+		store, err := e.unlockedStore()
+		if err != nil {
+			return nil, true, err
+		}
+		e.bumpInboxEpoch()
+		st, err := e.syncMgr.UnlockOfficialRelay(store, req.Code)
+		return st, true, err
+
 	case "testSyncRelay":
 		var req struct {
 			RawURI string `json:"rawUri"`
