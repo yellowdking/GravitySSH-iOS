@@ -22,6 +22,7 @@ private struct RunShortcutPayload: Codable, Sendable { let sessionId: String; le
 
 extension AppViewModel {
     func refreshAll() async {
+        let epoch = loadEpoch
         async let srvTask: [ServerView]? = try? core.callEmpty("listServers")
         async let keyTask: [SSHKeyMeta]? = try? core.callEmpty("listSSHKeys")
         async let scTask: [CommandShortcut]? = try? core.callEmpty("listShortcuts")
@@ -34,6 +35,7 @@ extension AppViewModel {
         let (srvs, keys, scs, tpls, cfg, cache, hist, syncOv) = await (
             srvTask, keyTask, scTask, tplTask, setTask, cacheTask, histTask, syncTask
         )
+        guard !lockState.locked, loadEpoch == epoch else { return }
         if let srvs { servers = srvs }
         if let keys { sshKeys = keys }
         if let scs { shortcuts = scs }
@@ -45,9 +47,9 @@ extension AppViewModel {
 
         let inboxSeq = syncInboxSeq
         Task { [weak self] in
-            guard let self, !self.lockState.locked else { return }
+            guard let self, !self.lockState.locked, self.loadEpoch == epoch else { return }
             if let inbox: [SyncInboxItem] = try? await self.core.callEmpty("listSyncInbox"),
-               !self.lockState.locked, self.syncInboxSeq == inboxSeq {
+               !self.lockState.locked, self.loadEpoch == epoch, self.syncInboxSeq == inboxSeq {
                 self.syncInbox = inbox
             }
         }
@@ -127,7 +129,8 @@ extension AppViewModel {
     }
 
     func refreshSSHCache() async {
-        if let info: SSHCacheInfo = try? await core.callEmpty("getSSHCacheInfo") { sshCache = info }
+        let epoch = loadEpoch
+        if let info: SSHCacheInfo = try? await core.callEmpty("getSSHCacheInfo"), !lockState.locked, loadEpoch == epoch { sshCache = info }
     }
 
     func deleteTrustedHost(host: String, port: Int) async {
@@ -157,6 +160,11 @@ extension AppViewModel {
 
         do {
             let info: SessionInfo = try await core.call("connectServer", ConnectPayload(serverId: server.id, cols: max(10, cols), rows: max(5, rows)))
+            guard !lockState.locked, sessions.contains(where: { $0.sessionId == placeholderId }) else {
+                sessions.removeAll { $0.sessionId == placeholderId }
+                let _: Bool? = try? await core.call("disconnectSession", ["sessionId": info.sessionId])
+                return
+            }
             sessions.removeAll { $0.sessionId == placeholderId }
             let controller = makeTerminalController(sessionId: info.sessionId, cols: cols, rows: rows)
             controllerRegistry.set(controller, for: info.sessionId)
@@ -190,11 +198,11 @@ extension AppViewModel {
 
         do {
             let _: Bool? = try? await core.call("disconnectSession", ["sessionId": sessionId])
-            let info: SessionInfo = try await core.call(
-                "connectServer",
-                ConnectPayload(serverId: oldSession.serverId, cols: max(10, cols), rows: max(5, rows))
-            )
-
+            let info: SessionInfo = try await core.call("connectServer", ConnectPayload(serverId: oldSession.serverId, cols: max(10, cols), rows: max(5, rows)))
+            guard !lockState.locked, sessions.contains(where: { $0.sessionId == sessionId }) else {
+                let _: Bool? = try? await core.call("disconnectSession", ["sessionId": info.sessionId])
+                return
+            }
             let coreBridge = self.core
             let newSid = info.sessionId
             let ctrl = existingController ?? makeTerminalController(sessionId: newSid, cols: cols, rows: rows)
@@ -389,39 +397,31 @@ extension AppViewModel {
     }
 
     func refreshHistory(serverId: String = "") async {
-        if let list: [CommandRecord] = try? await core.call("listCommandHistory", HistoryListPayload(serverId: serverId, limit: 200)) {
+        let epoch = loadEpoch
+        if let list: [CommandRecord] = try? await core.call("listCommandHistory", HistoryListPayload(serverId: serverId, limit: 200)),
+           !lockState.locked, loadEpoch == epoch {
             history = list
         }
     }
 
     func deleteHistory(_ id: String) async {
-        do {
-            let _: Bool = try await core.call("deleteHistoryEntry", ["id": id])
-            history.removeAll { $0.id == id }
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+        do { let _: Bool = try await core.call("deleteHistoryEntry", ["id": id]); history.removeAll { $0.id == id } }
+        catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func clearHistory(serverId: String = "") async {
         do {
             let _: Bool = try await core.call("clearHistory", ["serverId": serverId])
-            await refreshHistory(serverId: serverId)
-            showToast("已清空命令历史")
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+            await refreshHistory(serverId: serverId); showToast("已清空命令历史")
+        } catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func updateSettings(_ next: AppSettings) async {
         var clamped = next
         clamped.terminalFontSize = max(10, min(22, clamped.terminalFontSize))
         settings = clamped
-        do {
-            settings = try await core.call("saveSettings", clamped)
-        } catch {
-            showToast(error.localizedDescription, isError: true)
-        }
+        do { settings = try await core.call("saveSettings", clamped) }
+        catch { showToast(error.localizedDescription, isError: true) }
     }
 
     func setTouchMode(_ mode: TouchCursorMode) { touchMode = mode; persistTouchPreferences() }
