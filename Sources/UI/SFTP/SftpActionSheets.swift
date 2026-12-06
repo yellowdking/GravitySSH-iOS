@@ -119,7 +119,7 @@ struct SftpEntryRowView: View {
         if !entry.isDir {
             Button(action: onEdit) { Label("编辑文本", systemImage: "pencil.and.outline") }
         }
-        Button(action: onDownload) { Label(entry.isDir ? "导出 .tar.gz" : "导出文件", systemImage: "square.and.arrow.down") }
+        Button(action: onDownload) { Label("导出", systemImage: "square.and.arrow.down") }
         Button(action: onRename) { Label("重命名", systemImage: "character.cursor.ibeam") }
         Button(action: onChmod) { Label("权限修改", systemImage: "lock.shield") }
         Button(action: onCompress) { Label("打包压缩", systemImage: "archivebox") }
@@ -209,6 +209,7 @@ struct SftpNameInputSheet: View {
 
     private func submit() {
         guard !trimmed.isEmpty, validationError == nil, !isSaving else { return }
+        AgKeyboard.dismiss()
         isSaving = true
         errorText = nil
         Task {
@@ -308,6 +309,7 @@ struct SftpChmodSheet: View {
 
     private func applyOctal() {
         guard isValidOctal, !isBusy else { return }
+        AgKeyboard.dismiss()
         isBusy = true
         errorText = nil
         Task {
@@ -323,6 +325,7 @@ struct SftpChmodSheet: View {
 
     private func alignPermissions() {
         guard !isBusy else { return }
+        AgKeyboard.dismiss()
         isBusy = true
         errorText = nil
         Task {
