@@ -60,9 +60,18 @@ final class GravityCoreBridge: @unchecked Sendable {
 
     private var initialized = false
     private var eventLoopActive = false
+    private var _onTerminalData: (@Sendable (String, Data) -> Void)?
+    private var _onEvent: (@Sendable (CoreEventEnvelope) -> Void)?
 
-    var onTerminalData: (@Sendable (String, Data) -> Void)?
-    var onEvent: (@Sendable (CoreEventEnvelope) -> Void)?
+    var onTerminalData: (@Sendable (String, Data) -> Void)? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _onTerminalData }
+        set { stateLock.lock(); _onTerminalData = newValue; stateLock.unlock() }
+    }
+
+    var onEvent: (@Sendable (CoreEventEnvelope) -> Void)? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _onEvent }
+        set { stateLock.lock(); _onEvent = newValue; stateLock.unlock() }
+    }
 
     #if !canImport(GravityCore)
     private var stubLockState = VaultLockState(locked: false, hasPassword: false, vaultPath: "", schemaVersion: 6)
@@ -147,12 +156,11 @@ final class GravityCoreBridge: @unchecked Sendable {
         guard !sessionId.isEmpty, !data.isEmpty else { return }
         writeQueue.async {
             #if canImport(GravityCore)
-            Self.withMutableCString(sessionId) { sidPtr in
-                var copy = [UInt8](data)
-                let byteLen = Int32(copy.count)
-                copy.withUnsafeMutableBytes { rawBuf in
+            Self.withCStringPointer(sessionId) { sidPtr in
+                let byteLen = Int32(clamping: data.count)
+                data.withUnsafeBytes { rawBuf in
                     guard let base = rawBuf.baseAddress else { return }
-                    let charPtr = base.assumingMemoryBound(to: CChar.self)
+                    let charPtr = UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: CChar.self))
                     _ = GravityCoreWriteInput(sidPtr, charPtr, byteLen)
                 }
             }
@@ -190,24 +198,34 @@ final class GravityCoreBridge: @unchecked Sendable {
                     Thread.sleep(forTimeInterval: 0.05)
                     continue
                 }
-                let jsonString = String(cString: rawPtr)
-                GravityCoreFree(rawPtr)
-
-                if jsonString.isEmpty || jsonString == "[]" || jsonString == "null" {
-                    continue
-                }
-                guard let jsonData = jsonString.data(using: .utf8),
+                let jsonData: Data? = {
+                    defer { GravityCoreFree(rawPtr) }
+                    let b0 = rawPtr[0]
+                    if b0 == 0 || (b0 == 0x5B && rawPtr[1] == 0x5D && rawPtr[2] == 0) {
+                        return nil
+                    }
+                    let len = Int(strlen(UnsafePointer(rawPtr)))
+                    if len == 4 && b0 == 0x6E && rawPtr[1] == 0x75 && rawPtr[2] == 0x6C && rawPtr[3] == 0x6C {
+                        return nil
+                    }
+                    return Data(bytes: rawPtr, count: len)
+                }()
+                guard let jsonData,
                       let envelopes = try? decoder.decode([CoreEventEnvelope].self, from: jsonData) else {
                     continue
                 }
+                self.stateLock.lock()
+                let termHandler = self._onTerminalData
+                let eventHandler = self._onEvent
+                self.stateLock.unlock()
                 for env in envelopes {
                     if env.type == "terminal:data",
                        let sid = env.sessionId,
                        let b64 = env.dataB64,
                        let bytes = Data(base64Encoded: b64) {
-                        self.onTerminalData?(sid, bytes)
+                        termHandler?(sid, bytes)
                     } else {
-                        self.onEvent?(env)
+                        eventHandler?(env)
                     }
                 }
             }
@@ -223,11 +241,11 @@ final class GravityCoreBridge: @unchecked Sendable {
         deviceKeyHex: String
     ) throws -> VaultLockState {
         #if canImport(GravityCore)
-        let rawJSON: String? = Self.withMutableCString(dataDir) { dataPtr in
-            Self.withMutableCString(tempDir) { tempPtr in
-                Self.withMutableCString(deviceName) { devPtr in
-                    Self.withMutableCString(appVersion) { verPtr in
-                        Self.withMutableCString(deviceKeyHex) { keyPtr in
+        let rawJSON: String? = Self.withCStringPointer(dataDir) { dataPtr in
+            Self.withCStringPointer(tempDir) { tempPtr in
+                Self.withCStringPointer(deviceName) { devPtr in
+                    Self.withCStringPointer(appVersion) { verPtr in
+                        Self.withCStringPointer(deviceKeyHex) { keyPtr in
                             guard let ret = GravityCoreInit(dataPtr, tempPtr, devPtr, verPtr, keyPtr) else {
                                 return nil
                             }
@@ -253,8 +271,8 @@ final class GravityCoreBridge: @unchecked Sendable {
 
     private func invokeRawJSON(method: String, payloadJSON: String) throws -> String {
         #if canImport(GravityCore)
-        let rawJSON: String? = Self.withMutableCString(method) { methodPtr in
-            Self.withMutableCString(payloadJSON) { payloadPtr in
+        let rawJSON: String? = Self.withCStringPointer(method) { methodPtr in
+            Self.withCStringPointer(payloadJSON) { payloadPtr in
                 guard let ret = GravityCoreCallJSON(methodPtr, payloadPtr) else {
                     return nil
                 }
@@ -298,10 +316,9 @@ final class GravityCoreBridge: @unchecked Sendable {
         throw GravityCoreError.invalidResponse
     }
 
-    private static func withMutableCString<R>(_ string: String, _ body: (UnsafeMutablePointer<CChar>) -> R) -> R {
-        var cChars = Array(string.utf8CString)
-        return cChars.withUnsafeMutableBufferPointer { buffer in
-            body(buffer.baseAddress!)
+    private static func withCStringPointer<R>(_ string: String, _ body: (UnsafeMutablePointer<CChar>) -> R) -> R {
+        string.withCString { cPtr in
+            body(UnsafeMutablePointer(mutating: cPtr))
         }
     }
 
