@@ -86,6 +86,7 @@ type sessionState struct {
 	rttProbeInFlight      atomic.Bool
 	sshSameFSChecked      bool
 	sshSameFS             bool
+	bgWg                  sync.WaitGroup
 }
 
 type Manager struct {
@@ -98,7 +99,6 @@ type Manager struct {
 	knownHostsPathFn  func() string
 	suspended         atomic.Bool
 	resumeSeq         atomic.Uint64
-	bgWg              sync.WaitGroup
 }
 
 func NewManager(store *vault.Store, events EventSink) *Manager {
@@ -187,6 +187,9 @@ func (m *Manager) TestConnection(ctx context.Context, req models.ServerSaveReque
 
 	start := time.Now()
 	res, err := DialServer(ctx, cfg, m.store)
+	cfg.Password = ""
+	cfg.Proxy.Password = ""
+	cfg.JumpHost.Password = ""
 	if err != nil {
 		return "", err
 	}
