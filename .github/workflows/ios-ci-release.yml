@@ -134,6 +134,9 @@ jobs:
             -scheme GravitySSH \
             -destination "platform=iOS Simulator,id=${SIM_ID}" \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 60 \
+            -maximum-test-execution-time-allowance 120 \
             MARKETING_VERSION="$VER" \
             CURRENT_PROJECT_VERSION="$BUILD_NUM" \
             CODE_SIGNING_ALLOWED=NO \
@@ -142,7 +145,7 @@ jobs:
             python3 - "$RUNNER_TEMP/xctest.log" <<'PY'
           import pathlib, sys
           lines = [l.strip() for l in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines() if l.strip()]
-          errs = [l for l in lines if any(k in l for k in ("error:", "XCTAssert", "failed", "Fatal error"))]
+          errs = [l for l in lines if any(k in l for k in ("error:", "XCTAssert", "failed", "Fatal error", "Timed out", "exceeded"))]
           chosen = (errs[-40:] + lines[-15:]) if errs else lines[-45:]
           for i in range(0, len(chosen), 7):
               print(f"::error title=XCTEST_{i}::{' || '.join(chosen[i:i+7])[:3500]}")
