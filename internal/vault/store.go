@@ -23,8 +23,8 @@ const (
 )
 
 var (
-	errVaultLocked = errors.New("配置文件处于锁定状态，请先输入密码解锁")
-	errVaultClosed = errors.New("配置文件存储已关闭")
+	errVaultLocked = errors.New("保险库已锁定，请先解锁")
+	errVaultClosed = errors.New("保险库已关闭")
 )
 
 type Store struct {
