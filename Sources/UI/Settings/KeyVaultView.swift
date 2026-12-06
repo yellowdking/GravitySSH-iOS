@@ -179,6 +179,7 @@ struct KeyRenameSheet: View {
                     AgTextField(label: "密钥名称", placeholder: "输入名称", text: $name)
                     AgPrimaryButton(title: "保存", isLoading: isSaving) {
                         guard !trimmedName.isEmpty, !isSaving else { return }
+                        AgKeyboard.dismiss()
                         isSaving = true
                         Task {
                             let ok = await vm.renameKey(id: key.id, name: trimmedName)
@@ -218,7 +219,7 @@ struct KeyGenerateSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    AgTextField(label: "密钥名称", placeholder: "输入名称（留空自动命名）", text: $name)
+                    AgTextField(label: "密钥名称", placeholder: "留空自动命名", text: $name)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             AgChip(title: "Ed25519", selected: algorithm == "ed25519") { algorithm = "ed25519" }
@@ -258,5 +259,6 @@ struct KeyGenerateSheet: View {
                 }
             }
         }
+        .presentationDetents([.medium, .large])
     }
 }
