@@ -44,10 +44,7 @@ struct GravityRootView: View {
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: vm.toast)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            guard let endFrame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let screenHeight = UIScreen.main.bounds.height
-            let overlap = max(0, screenHeight - endFrame.minY)
-            let nextVisible = overlap > 60
+            let nextVisible = AgKeyboard.overlapHeight(for: note) > 60
             if keyboardVisible != nextVisible {
                 keyboardVisible = nextVisible
             }
