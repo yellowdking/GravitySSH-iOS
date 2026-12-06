@@ -87,12 +87,16 @@ struct TerminalWorkspaceView: View {
                     .onChange(of: session.sftpReady) { ready in
                         if ready && vm.pendingAutoOpenSftpSessionId == session.sessionId {
                             vm.pendingAutoOpenSftpSessionId = nil
+                            keyboardFocused = false
+                            AgKeyboard.dismiss()
                             showSftpSheet = true
                         }
                     }
                     .onAppear {
                         if session.sftpReady && vm.pendingAutoOpenSftpSessionId == session.sessionId {
                             vm.pendingAutoOpenSftpSessionId = nil
+                            keyboardFocused = false
+                            AgKeyboard.dismiss()
                             showSftpSheet = true
                         }
                     }
@@ -148,10 +152,19 @@ private struct ActiveTerminalSessionContainer: View {
                 ctrlActive: ctrl.ctrlActive,
                 altActive: ctrl.altActive,
                 onOpenSftp: {
-                    if session.isConnected { showSftpSheet = true }
-                    else { vm.showToast("会话未连接", isError: true) }
+                    if session.isConnected {
+                        keyboardFocused = false
+                        AgKeyboard.dismiss()
+                        showSftpSheet = true
+                    } else {
+                        vm.showToast("会话未连接", isError: true)
+                    }
                 },
-                onOpenQuickDrawer: { quickDrawerTab = $0 },
+                onOpenQuickDrawer: {
+                    keyboardFocused = false
+                    AgKeyboard.dismiss()
+                    quickDrawerTab = $0
+                },
                 onPaste: performClipboardPaste,
                 onToggleSearch: {
                     showSearch.toggle()

@@ -119,4 +119,22 @@ enum AgKeyboard {
     static func dismiss() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
+
+    @MainActor
+    static func overlapHeight(for notification: Notification) -> CGFloat {
+        guard let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
+            return 0
+        }
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+        if let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.flatMap(\.windows).first {
+            let localEnd = window.convert(endFrame, from: window.screen.coordinateSpace)
+            return max(0, window.bounds.maxY - localEnd.minY)
+        }
+        if let screen = scenes.first?.screen {
+            return max(0, screen.bounds.maxY - endFrame.minY)
+        }
+        return 0
+    }
 }
