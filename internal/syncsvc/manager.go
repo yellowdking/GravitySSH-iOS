@@ -317,7 +317,7 @@ func (m *Manager) CloseAllOnLock() {
 		return
 	}
 	m.StopWatchInbox()
-	m.cancelAllFlows("已锁定配置文件，同步已中断")
+	m.cancelAllFlows("保险库已锁定，同步已中断")
 
 	m.mu.Lock()
 	st := m.activeStore
@@ -462,7 +462,7 @@ func (m *Manager) TestRelay(ctx context.Context, store *vault.Store, rawURI stri
 		}
 	} else {
 		if store == nil || store.IsLocked() {
-			return models.SyncPingInfo{}, errors.New("配置文件已锁定，请先输入解锁密码")
+			return models.SyncPingInfo{}, errors.New("保险库已锁定，请先解锁")
 		}
 		prof, _, err = ResolveActiveRelay(store.SyncKeyStore())
 		if err != nil {
