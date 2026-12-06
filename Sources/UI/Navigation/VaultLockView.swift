@@ -15,7 +15,7 @@ struct VaultLockView: View {
     }
 
     private var canUseBiometrics: Bool {
-        vm.biometricUnlockEnabled && (vm.biometricAvailable || canUsePasscodeFallback)
+        vm.canUnlockWithBiometricsNow
     }
 
     private var biometricButtonTitle: String {
