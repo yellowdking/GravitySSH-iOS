@@ -122,7 +122,10 @@ final class BackgroundSessionGuard: @unchecked Sendable {
         backgroundTaskId = .invalid
         lock.unlock()
 
-        if taskId != .invalid {
+        guard taskId != .invalid else { return }
+        if Thread.isMainThread {
+            UIApplication.shared.endBackgroundTask(taskId)
+        } else {
             DispatchQueue.main.async {
                 UIApplication.shared.endBackgroundTask(taskId)
             }

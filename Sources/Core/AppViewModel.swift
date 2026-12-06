@@ -71,11 +71,21 @@ final class AppViewModel: ObservableObject {
     private var toastDismissTask: Task<Void, Never>?
     @Published private(set) var isSceneActive: Bool = true
     var syncInboxSeq: UInt64 = 0
+    var loadEpoch: UInt64 = 0
     var completionTask: Task<Void, Never>?
     var resizeTasks: [String: Task<Void, Never>] = [:]
+    private var transferCleanupTasks: [String: Task<Void, Never>] = [:]
     nonisolated let controllerRegistry = ControllerRegistry()
     private(set) var sandboxDataDir: URL = FileManager.default.temporaryDirectory
     private(set) var sandboxTempDir: URL = FileManager.default.temporaryDirectory
+
+    var canUnlockWithBiometricsNow: Bool {
+        guard biometricUnlockEnabled else { return false }
+        if lockState.hasPassword {
+            return biometricAvailable && keychain.hasBiometricMasterPassword()
+        }
+        return biometricAvailable || devicePasscodeAvailable
+    }
 
     init() {
         self.biometricUnlockEnabled = defaults.bool(forKey: kBiometricEnabled)
@@ -85,7 +95,7 @@ final class AppViewModel: ObservableObject {
         self.touchSensitivity = TouchSensitivity(rawValue: defaults.string(forKey: kTouchSensitivity) ?? "standard") ?? .standard
         self.touchInertiaEnabled = (defaults.object(forKey: kTouchInertia) as? Bool) ?? true
         let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "2.0.1"
+        self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : "2.0.2"
         refreshBiometricCapability()
     }
 
@@ -106,13 +116,9 @@ final class AppViewModel: ObservableObject {
             wireCoreCallbacks()
 
             var initLockState = try await core.initialize(
-                dataDir: dataDir.path,
-                tempDir: tempDir.path,
-                deviceName: devName.isEmpty ? "iPhone" : devName,
-                appVersion: appVersion,
-                deviceKeyHex: deviceKeyHex
+                dataDir: dataDir.path, tempDir: tempDir.path,
+                deviceName: devName.isEmpty ? "iPhone" : devName, appVersion: appVersion, deviceKeyHex: deviceKeyHex
             )
-
             if !initLockState.locked && !initLockState.hasPassword && biometricUnlockEnabled && (biometricAvailable || devicePasscodeAvailable) {
                 let _: Bool = (try? await core.callEmpty("lockVault")) ?? true
                 initLockState.locked = true
@@ -124,9 +130,7 @@ final class AppViewModel: ObservableObject {
             if !initLockState.locked {
                 await refreshAll()
                 let _: Bool? = try? await core.callEmpty("startWatchSyncInbox")
-                if settings.checkUpdatesOnStartup {
-                    Task { await checkUpdatesQuietly() }
-                }
+                if settings.checkUpdatesOnStartup { Task { await checkUpdatesQuietly() } }
             }
         } catch {
             self.isInitializing = false
@@ -151,19 +155,9 @@ final class AppViewModel: ObservableObject {
 
     private func wireCoreCallbacks() {
         let registry = self.controllerRegistry
-        core.onTerminalData = { sessionId, bytes in
-            registry.feedOrBuffer(sessionId: sessionId, data: bytes)
-        }
-        core.onEvent = { [weak self] envelope in
-            Task { @MainActor [weak self] in
-                self?.handleCoreEvent(envelope)
-            }
-        }
-        bgGuard.onNetworkHandoff = { [weak self] in
-            Task { @MainActor [weak self] in
-                await self?.handleNetworkHandoff()
-            }
-        }
+        core.onTerminalData = { sessionId, bytes in registry.feedOrBuffer(sessionId: sessionId, data: bytes) }
+        core.onEvent = { [weak self] envelope in Task { @MainActor [weak self] in self?.handleCoreEvent(envelope) } }
+        bgGuard.onNetworkHandoff = { [weak self] in Task { @MainActor [weak self] in await self?.handleNetworkHandoff() } }
     }
 
     func handleNetworkHandoff() async {
@@ -193,17 +187,23 @@ final class AppViewModel: ObservableObject {
                 handleRemoteCwdChange(sessionId: sid, path: path)
             }
         case "sftp:progress":
-            guard let prog = env.progress else { return }
-            activeTransfers[prog.transferId] = prog
+            guard !lockState.locked, let prog = env.progress else { return }
+            let tid = prog.transferId
+            transferCleanupTasks.removeValue(forKey: tid)?.cancel()
+            activeTransfers[tid] = prog
             if prog.status == "completed" || prog.status == "cancelled" || prog.status == "error" {
-                let tid = prog.transferId
-                Task { @MainActor [weak self] in
+                transferCleanupTasks[tid] = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
-                    self?.activeTransfers.removeValue(forKey: tid)
+                    guard !Task.isCancelled, let self else { return }
+                    self.transferCleanupTasks.removeValue(forKey: tid)
+                    if let cur = self.activeTransfers[tid],
+                       cur.status == "completed" || cur.status == "cancelled" || cur.status == "error" {
+                        self.activeTransfers.removeValue(forKey: tid)
+                    }
                 }
             }
         case "sync:inbox":
-            if let items = env.items {
+            if !lockState.locked, let items = env.items {
                 syncInboxSeq &+= 1
                 syncInbox = items
             }
@@ -324,8 +324,11 @@ final class AppViewModel: ObservableObject {
     }
 
     private func applyLockedUICleanup() {
+        loadEpoch &+= 1
         resizeTasks.values.forEach { $0.cancel() }
         resizeTasks.removeAll()
+        transferCleanupTasks.values.forEach { $0.cancel() }
+        transferCleanupTasks.removeAll()
         completionTask?.cancel()
         controllerRegistry.removeAll()
         terminalControllers.removeAll()
