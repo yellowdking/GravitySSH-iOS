@@ -210,7 +210,7 @@ func normalizeVault(v *models.VaultData) {
 	}
 	normalizeSyncState(&v.Sync)
 	// Migrate legacy Settings.SyncRelayURL -> VaultData.Sync.CustomRelay (if valid synctool://relay URI)
-	// and unconditionally clear Settings.SyncRelayURL so bare v1.4.3 URLs fall back to default relay.
+	// and unconditionally clear Settings.SyncRelayURL so bare v1.4.3 URLs stay disabled until configured.
 	if v.Settings.SyncRelayURL != "" {
 		if prof, err := envelope.ParseRelayURI(strings.TrimSpace(v.Settings.SyncRelayURL)); err == nil && prof != nil {
 			if v.Sync.CustomRelay == nil {
