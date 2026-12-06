@@ -44,6 +44,9 @@ func TestVaultSchemaV6LegacyRelayMigrationAndSecretIsolation(t *testing.T) {
 	if custom, err := stBare.SyncKeyStore().GetCustomRelay(); err != nil || custom != nil {
 		t.Fatalf("expected nil CustomRelay for legacy bare URL, got %+v err=%v", custom, err)
 	}
+	if unlocked, err := stBare.SyncKeyStore().IsOfficialRelayUnlocked(); err != nil || unlocked {
+		t.Fatalf("expected OfficialRelayUnlocked=false on legacy vault, got %v err=%v", unlocked, err)
+	}
 
 	// 2. Legacy v5 vault with valid synctool://relay URI -> migrates to Sync.CustomRelay and clears Settings.SyncRelayURL.
 	validPin := strings.Repeat("a1", 32)
@@ -102,6 +105,12 @@ func TestVaultSyncKeyStorePersistenceOverwriteSafetyAndLockWipe(t *testing.T) {
 	}
 	if err := ks.SetLocalLabel("  Office-Workstation  "); err != nil {
 		t.Fatalf("SetLocalLabel failed: %v", err)
+	}
+	if unlocked, err := ks.IsOfficialRelayUnlocked(); err != nil || unlocked {
+		t.Fatalf("expected default OfficialRelayUnlocked=false, got %v err=%v", unlocked, err)
+	}
+	if err := ks.SetOfficialRelayUnlocked(true); err != nil {
+		t.Fatalf("SetOfficialRelayUnlocked(true) failed: %v", err)
 	}
 
 	customProf, err := envelope.ParseRelayURI("synctool://relay?v=1&u=https%3A%2F%2F203.0.113.9%3A54843&pin=" + strings.Repeat("b2", 32) + "#k=" + strings.Repeat("K", 43))
@@ -224,6 +233,10 @@ func TestVaultSyncKeyStorePersistenceOverwriteSafetyAndLockWipe(t *testing.T) {
 	if err != nil || !seenAfterOW {
 		t.Fatalf("overwrite wiped SeenMsgs")
 	}
+	unlockedAfterOW, err := ks.IsOfficialRelayUnlocked()
+	if err != nil || !unlockedAfterOW {
+		t.Fatalf("overwrite wiped OfficialRelayUnlocked: %v err=%v", unlockedAfterOW, err)
+	}
 
 	// Verify disk file is encrypted and contains zero plaintext sync secrets.
 	diskBytes, err := os.ReadFile(vp)
@@ -250,7 +263,7 @@ func TestVaultSyncKeyStorePersistenceOverwriteSafetyAndLockWipe(t *testing.T) {
 		t.Fatalf("Lock failed: %v", err)
 	}
 	store.mu.RLock()
-	if store.data.Sync.MasterSeedB64U != "" || store.data.Sync.CustomRelay != nil || len(store.data.Sync.Devices) != 0 {
+	if store.data.Sync.MasterSeedB64U != "" || store.data.Sync.OfficialRelayUnlocked || store.data.Sync.CustomRelay != nil || len(store.data.Sync.Devices) != 0 {
 		store.mu.RUnlock()
 		t.Fatalf("clearVaultDataSecrets failed to zero Sync secrets on Lock: %+v", store.data.Sync)
 	}
@@ -283,6 +296,9 @@ func TestVaultSyncKeyStorePersistenceOverwriteSafetyAndLockWipe(t *testing.T) {
 	restoredLbl, _ := ks.GetLocalLabel()
 	if restoredLbl != "Office-Workstation" {
 		t.Fatalf("expected LocalLabel restored, got %q", restoredLbl)
+	}
+	if unlockedAfterUnlock, err := ks.IsOfficialRelayUnlocked(); err != nil || !unlockedAfterUnlock {
+		t.Fatalf("expected OfficialRelayUnlocked restored on Unlock, got %v err=%v", unlockedAfterUnlock, err)
 	}
 	if err := ks.RemovePendingTokenDelete("dt_revoked_01"); err != nil {
 		t.Fatalf("RemovePendingTokenDelete failed: %v", err)
