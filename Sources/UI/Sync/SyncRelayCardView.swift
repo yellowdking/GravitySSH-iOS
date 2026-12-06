@@ -27,7 +27,7 @@ struct SyncRelayCardView: View {
     }
 
     private var relayTitle: String {
-        isCustomRelay ? "自定义中继" : "默认官方中继"
+        isCustomRelay ? "自定义中继" : "官方默认中继"
     }
 
     private var customHostSubtitle: String? {
@@ -233,7 +233,7 @@ struct SyncRelayCardView: View {
                         Task { await vm.resetDefaultRelay() }
                     }
                 } label: {
-                    Text("恢复默认官方中继")
+                    Text("恢复官方默认中继")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(AgPalette.amber)
                         .frame(maxWidth: .infinity)
