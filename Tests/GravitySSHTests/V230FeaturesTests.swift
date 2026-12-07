@@ -310,7 +310,8 @@ final class V230FeaturesTests: XCTestCase {
         let initialCache: SetipListCacheStatus = try await app.core.callEmpty("setipGetCacheStatus")
         XCTAssertEqual(initialCache.provinces.count, 34)
 
-        let savedCombo = try XCTUnwrap(await app.ops.saveSetipCombo(name: "华南组合", regions: ["广西", "440000"]))
+        let savedComboOpt = await app.ops.saveSetipCombo(name: "华南组合", regions: ["广西", "440000"])
+        let savedCombo = try XCTUnwrap(savedComboOpt)
         XCTAssertFalse(savedCombo.id.isEmpty)
         XCTAssertEqual(savedCombo.comboKey, "gd_gx")
         XCTAssertEqual(Set(savedCombo.regions), Set(["gd", "gx"]))
@@ -330,7 +331,8 @@ final class V230FeaturesTests: XCTestCase {
             enableNpm: true,
             npmCfRealIp: true
         )
-        let persistedCfg = try XCTUnwrap(await app.ops.saveSetipServerConfig(hostSetipCfg))
+        let persistedCfgOpt = await app.ops.saveSetipServerConfig(hostSetipCfg)
+        let persistedCfg = try XCTUnwrap(persistedCfgOpt)
         XCTAssertEqual(persistedCfg.serverId, hostId)
         XCTAssertEqual(persistedCfg.mode, "local")
         XCTAssertEqual(persistedCfg.rules.count, 1)
@@ -342,7 +344,8 @@ final class V230FeaturesTests: XCTestCase {
         XCTAssertEqual(fetchedCfg.whitelistV4, "203.0.113.5")
 
         hostSetipCfg.mode = "server"
-        let serverModeCfg = try XCTUnwrap(await app.ops.saveSetipServerConfig(hostSetipCfg))
+        let serverModeCfgOpt = await app.ops.saveSetipServerConfig(hostSetipCfg)
+        let serverModeCfg = try XCTUnwrap(serverModeCfgOpt)
         XCTAssertEqual(serverModeCfg.mode, "server")
 
         let deletedCombo = await app.ops.deleteSetipCombo(id: savedCombo.id)
