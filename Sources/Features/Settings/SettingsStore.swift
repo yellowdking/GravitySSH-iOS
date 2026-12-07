@@ -21,7 +21,7 @@ final class SettingsStore: ObservableObject {
     private let kTouchMode = "gssh.touchMode"
     private let kTouchSensitivity = "gssh.touchSensitivity"
     private let kTouchInertia = "gssh.touchInertiaEnabled"
-    static let fallbackVersion = "2.1.0"
+    static let fallbackVersion = "2.2.0"
 
     init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter, defaults: UserDefaults = .standard) {
         self.core = core
