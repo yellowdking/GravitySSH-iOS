@@ -7,19 +7,24 @@ final class DiagnosticsStore: ObservableObject {
     @Published var isLoading: Bool = false
 
     nonisolated let core: GravityCoreBridge
+    let lock: LockStore?
     let toast: ToastCenter
 
     private struct LimitPayload: Codable, Sendable { let limit: Int }
 
-    init(core: GravityCoreBridge = .shared, toast: ToastCenter) {
+    init(core: GravityCoreBridge = .shared, lock: LockStore? = nil, toast: ToastCenter) {
         self.core = core
+        self.lock = lock
         self.toast = toast
     }
 
     func refresh(limit: Int = 50) async {
+        let epoch = lock?.loadEpoch
+        if lock?.isLocked == true { return }
         isLoading = true
         defer { isLoading = false }
         if let s: DiagnosticSummary = try? await core.call("getDiagnostics", LimitPayload(limit: limit)) {
+            if let lock, (lock.isLocked || lock.loadEpoch != epoch) { return }
             summary = s
         }
     }
