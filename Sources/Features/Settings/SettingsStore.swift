@@ -13,6 +13,8 @@ final class SettingsStore: ObservableObject {
     @Published var sshCache: SSHCacheInfo = SSHCacheInfo()
     @Published var updateResult: UpdateCheckResult? = nil
     @Published var isCheckingUpdate: Bool = false
+    @Published var proxyTestResult: ProxyTestResult? = nil
+    @Published var isTestingProxy: Bool = false
     @Published var touchMode: TouchCursorMode
     @Published var touchSensitivity: TouchSensitivity
     @Published var touchInertiaEnabled: Bool
@@ -28,8 +30,8 @@ final class SettingsStore: ObservableObject {
     private let kTouchSensitivity = "gssh.touchSensitivity"
     private let kTouchInertia = "gssh.touchInertiaEnabled"
     private var suppressSettingsCallback = false
-    static let fallbackVersion = "2.2.2"
-    static let buildNumber = 20202
+    static let fallbackVersion = "2.3.0"
+    static let buildNumber = 20300
 
     init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter, defaults: UserDefaults = .standard) {
         self.core = core
@@ -57,6 +59,8 @@ final class SettingsStore: ObservableObject {
     func reset() {
         settings = AppSettings()
         updateResult = nil
+        proxyTestResult = nil
+        isTestingProxy = false
         sshCache = SSHCacheInfo()
     }
 
@@ -127,5 +131,30 @@ final class SettingsStore: ObservableObject {
 
     func checkUpdatesQuietly() async {
         if let res: UpdateCheckResult = try? await core.callEmpty("checkForUpdates") { updateResult = res }
+    }
+
+    @discardableResult
+    func testAppProxy(_ payload: AppProxyTestPayload? = nil) async -> ProxyTestResult {
+        guard !isTestingProxy else {
+            return proxyTestResult ?? ProxyTestResult(ok: false, latencyMs: 0, message: "测试中")
+        }
+        isTestingProxy = true
+        defer { isTestingProxy = false }
+        let req = payload ?? AppProxyTestPayload(
+            type: settings.appProxyType,
+            host: settings.appProxyHost,
+            port: settings.appProxyPort,
+            username: settings.appProxyUsername,
+            password: settings.appProxyPassword
+        )
+        do {
+            let res: ProxyTestResult = try await core.call("testAppProxy", req)
+            proxyTestResult = res
+            return res
+        } catch {
+            let fallback = ProxyTestResult(ok: false, latencyMs: 0, message: error.localizedDescription)
+            proxyTestResult = fallback
+            return fallback
+        }
     }
 }
