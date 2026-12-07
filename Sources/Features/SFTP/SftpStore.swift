@@ -12,6 +12,9 @@ private struct SFTPCompressPayload: Codable, Sendable { let sessionId: String; l
 @MainActor
 final class SftpStore: ObservableObject {
     @Published var activeTransfers: [String: TransferProgress] = [:]
+    @Published var peerDoneVersion: UInt64 = 0
+    @Published var lastPeerDoneSessionId: String = ""
+    @Published var lastPeerDoneDir: String = ""
 
     nonisolated let core: GravityCoreBridge
     let lock: LockStore
@@ -24,7 +27,9 @@ final class SftpStore: ObservableObject {
         self.lock = lock
     }
 
-    var hasActiveTransfers: Bool { !activeTransfers.isEmpty }
+    var hasActiveTransfers: Bool {
+        activeTransfers.values.contains { !Self.isFinished($0.status) }
+    }
 
     func handleProgress(_ prog: TransferProgress) {
         guard !lock.isLocked else { return }
@@ -32,8 +37,9 @@ final class SftpStore: ObservableObject {
         transferCleanupTasks.removeValue(forKey: tid)?.cancel()
         activeTransfers[tid] = prog
         if Self.isFinished(prog.status) {
+            let delayNs: UInt64 = Self.isFailure(prog.status) ? 2_400_000_000 : 1_200_000_000
             transferCleanupTasks[tid] = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                try? await Task.sleep(nanoseconds: delayNs)
                 guard !Task.isCancelled, let self else { return }
                 self.transferCleanupTasks.removeValue(forKey: tid)
                 if let cur = self.activeTransfers[tid], Self.isFinished(cur.status) {
@@ -43,14 +49,42 @@ final class SftpStore: ObservableObject {
         }
     }
 
-    private static func isFinished(_ status: String) -> Bool {
-        status == "completed" || status == "done" || status == "cancelled" || status == "error"
+    func handlePeerDone(sessionId: String, dstDir: String) {
+        guard !lock.isLocked else { return }
+        lastPeerDoneSessionId = sessionId
+        lastPeerDoneDir = dstDir
+        peerDoneVersion &+= 1
+    }
+
+    @discardableResult
+    func cancelTransfer(sessionId: String, transferId: String = "") async -> Bool {
+        struct CancelPayload: Codable, Sendable {
+            let transferId: String
+            let sessionId: String
+        }
+        let ok: Bool = (try? await core.call(
+            "sftpCancelTransfer",
+            CancelPayload(transferId: transferId, sessionId: sessionId)
+        )) ?? false
+        return ok
+    }
+
+    static func isFinished(_ status: String) -> Bool {
+        let s = status.lowercased()
+        return s == "completed" || s == "done" || s == "cancelled" || s == "canceled" || s == "error" || s == "failed"
+    }
+
+    static func isFailure(_ status: String) -> Bool {
+        let s = status.lowercased()
+        return s == "cancelled" || s == "canceled" || s == "error" || s == "failed"
     }
 
     func reset() {
         transferCleanupTasks.values.forEach { $0.cancel() }
         transferCleanupTasks.removeAll()
         activeTransfers.removeAll()
+        lastPeerDoneSessionId = ""
+        lastPeerDoneDir = ""
     }
 
     // MARK: - SFTP
