@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct SftpSheetView: View {
     @EnvironmentObject private var app: AppCoordinator
     @EnvironmentObject private var sftp: SftpStore
+    @EnvironmentObject private var terminal: TerminalStore
+    @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var toast: ToastCenter
     let session: SessionInfo
     var initialPath: String = ""
@@ -39,7 +41,7 @@ struct SftpSheetView: View {
 
     private var activeSessionTransfers: [TransferProgress] {
         sftp.activeTransfers.values
-            .filter { $0.sessionId == session.sessionId && $0.status != "completed" && $0.status != "done" }
+            .filter { $0.sessionId == session.sessionId }
             .sorted { $0.transferId < $1.transferId }
     }
 
@@ -104,6 +106,19 @@ struct SftpSheetView: View {
             .task {
                 let start = initialPath.isEmpty ? (session.homeDir.isEmpty ? "/" : session.homeDir) : initialPath
                 await loadDirectory(start)
+            }
+            .onChange(of: terminal.liveFollowedCwdVersion) { _ in
+                guard settingsStore.settings.sftpFollowTerminal else { return }
+                let nextDir = terminal.currentRemoteDir(for: session.sessionId)
+                if !nextDir.isEmpty, nextDir != currentPath {
+                    Task { await loadDirectory(nextDir) }
+                }
+            }
+            .onChange(of: sftp.peerDoneVersion) { _ in
+                let targetSid = sftp.lastPeerDoneSessionId
+                if targetSid.isEmpty || targetSid == session.sessionId {
+                    Task { await loadDirectory(currentPath) }
+                }
             }
             .sheet(isPresented: $showUploadPicker) {
                 SftpUploadDocumentPicker { urls in
@@ -254,20 +269,49 @@ struct SftpSheetView: View {
     }
 
     private func transferBanner(_ t: TransferProgress) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                let dirLabel = t.direction == "upload" ? "上传" : (t.direction == "peer" ? "跨机传输" : "下载")
+        let st = t.status.lowercased()
+        let isCanceled = st == "cancelled" || st == "canceled"
+        let isErr = st == "error" || st == "failed"
+        let isDone = st == "completed" || st == "done"
+        let isActive = !SftpStore.isFinished(st)
+        let accent: Color = isErr ? AgPalette.red : (isCanceled ? AgPalette.amber : (isDone ? AgPalette.green : AgPalette.cyan))
+        let iconName: String = isErr ? "exclamationmark.triangle.fill" : (isCanceled ? "slash.circle.fill" : (isDone ? "checkmark.circle.fill" : "arrow.up.arrow.down.circle.fill"))
+        let dirLabel = t.direction == "upload" ? "上传" : (t.direction == "peer" ? "跨机传输" : "下载")
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: iconName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(accent)
+
                 Text("\(dirLabel) \(t.fileName)")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(AgPalette.cyan)
+                    .foregroundColor(accent)
                     .lineLimit(1)
+
                 Spacer()
-                Text("\(min(100, max(0, t.percent)))%")
-                    .font(AgFont.mono(11.5, weight: .semibold))
-                    .foregroundColor(AgPalette.textSecondary)
+
+                if isErr || isCanceled {
+                    Text(isCanceled ? "已取消" : (t.error.isEmpty ? "失败" : t.error))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(accent)
+                        .lineLimit(1)
+                } else {
+                    Text("\(min(100, max(0, t.percent)))%")
+                        .font(AgFont.mono(11.5, weight: .semibold))
+                        .foregroundColor(isDone ? AgPalette.green : AgPalette.textSecondary)
+                }
+
+                if isActive {
+                    Button("取消") {
+                        Task { await sftp.cancelTransfer(sessionId: session.sessionId, transferId: t.transferId) }
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(AgPalette.amber)
+                }
             }
             ProgressView(value: Double(min(100, max(0, t.percent))), total: 100)
-                .tint(AgPalette.indigo)
+                .tint(isErr ? AgPalette.red : (isCanceled ? AgPalette.amber : (isDone ? AgPalette.green : AgPalette.indigo)))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
