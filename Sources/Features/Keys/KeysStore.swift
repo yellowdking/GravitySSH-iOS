@@ -35,7 +35,12 @@ final class KeysStore: ObservableObject {
     }
 
     func refresh() async {
-        if let list: [SSHKeyMeta] = try? await core.callEmpty("listSSHKeys") { sshKeys = list }
+        let epoch = lock.loadEpoch
+        guard !lock.isLocked else { return }
+        if let list: [SSHKeyMeta] = try? await core.callEmpty("listSSHKeys"),
+           !lock.isLocked, lock.loadEpoch == epoch {
+            sshKeys = list
+        }
     }
 
     func reset() { sshKeys.removeAll() }
