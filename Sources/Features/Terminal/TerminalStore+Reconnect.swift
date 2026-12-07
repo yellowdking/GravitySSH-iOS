@@ -30,7 +30,7 @@ extension TerminalStore {
                 newSessionId: newSid,
                 onSendData: { data in coreBridge.writeInput(sessionId: newSid, data: data) },
                 onCwdDetected: { [weak self] path in
-                    Task { @MainActor [weak self] in self?.handleRemoteCwdChange(sessionId: newSid, path: path) }
+                    Task { @MainActor [weak self] in self?.handleOsc7CwdDetected(sessionId: newSid, path: path) }
                 },
                 onInputLineChanged: { [weak self] line in
                     Task { @MainActor [weak self] in self?.handleInputLine(line, sessionId: newSid) }
@@ -47,14 +47,28 @@ extension TerminalStore {
             }
             controllerRegistry.set(ctrl, for: newSid)
             terminalControllers[newSid] = ctrl
-            if sessionCwds[newSid] == nil {
-                sessionCwds[newSid] = info.homeDir.isEmpty ? "/" : info.homeDir
+
+            let existingIdx = sessions.firstIndex(where: { $0.sessionId == newSid })
+            let existingLive = existingIdx.flatMap { idx -> SessionInfo? in
+                // If newSid == sessionId and sessions[idx].status is still "reconnecting", don't preserve "reconnecting" over rpcInfo!
+                let cur = sessions[idx]
+                if newSid == sessionId && cur.status == "reconnecting" { return nil }
+                return cur
             }
-            var finalInfo = info
-            finalInfo.currentDir = sessionCwds[newSid] ?? "/"
-            if let idx = sessions.firstIndex(where: { $0.sessionId == newSid }) { sessions[idx] = finalInfo }
-            else { sessions.append(finalInfo) }
+            let (mergedInfo, resolvedCwd) = Self.mergeReturnedSessionInfo(
+                rpcInfo: info,
+                existingLive: existingLive,
+                preferredInitialDir: info.homeDir,
+                recordedCwd: sessionCwds[newSid]
+            )
+            sessionCwds[newSid] = resolvedCwd
+            if let idx = existingIdx {
+                sessions[idx] = mergedInfo
+            } else {
+                sessions.append(mergedInfo)
+            }
             activeSessionId = newSid
+            if settings.autoOpenSftp { pendingAutoOpenSftpSessionId = newSid }
             await settingsStore.refreshSSHCache()
             await hosts.refresh()
             toast.show("已重新连接")
