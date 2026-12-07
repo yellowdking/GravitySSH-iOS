@@ -4,6 +4,8 @@ import Foundation
 @MainActor
 final class HostsStore: ObservableObject {
     @Published var servers: [ServerView] = []
+    @Published var latencies: [String: ServerLatencyResult] = [:]
+    @Published var isProbingLatency: Bool = false
 
     nonisolated let core: GravityCoreBridge
     let lock: LockStore
@@ -16,10 +18,19 @@ final class HostsStore: ObservableObject {
     }
 
     func refresh() async {
-        if let list: [ServerView] = try? await core.callEmpty("listServers") { servers = list }
+        let epoch = lock.loadEpoch
+        guard !lock.isLocked else { return }
+        if let list: [ServerView] = try? await core.callEmpty("listServers"),
+           !lock.isLocked, lock.loadEpoch == epoch {
+            servers = list
+        }
     }
 
-    func reset() { servers.removeAll() }
+    func reset() {
+        servers.removeAll()
+        latencies.removeAll()
+        isProbingLatency = false
+    }
 
     func saveServer(_ req: ServerSaveRequest) async -> Bool {
         do {
@@ -39,6 +50,7 @@ final class HostsStore: ObservableObject {
         do {
             let _: Bool = try await core.call("deleteServer", ["id": id])
             servers.removeAll { $0.id == id }
+            latencies.removeValue(forKey: id)
             toast.show("已删除主机")
         } catch { toast.show(error.localizedDescription, isError: true) }
     }
@@ -48,5 +60,23 @@ final class HostsStore: ObservableObject {
             let msg: String = try await core.call("testServerConnection", req)
             return (true, msg.isEmpty ? "连接成功" : msg)
         } catch { return (false, error.localizedDescription) }
+    }
+
+    func probeLatency(serverIds: [String] = []) async {
+        guard !isProbingLatency, !lock.isLocked else { return }
+        isProbingLatency = true
+        defer { isProbingLatency = false }
+        let epoch = lock.loadEpoch
+        do {
+            let results: [ServerLatencyResult] = try await core.call("probeServersLatency", ["serverIds": serverIds])
+            guard !lock.isLocked, lock.loadEpoch == epoch else { return }
+            var next = latencies
+            for item in results {
+                next[item.serverId] = item
+            }
+            latencies = next
+        } catch {
+            toast.show(error.localizedDescription, isError: true)
+        }
     }
 }
