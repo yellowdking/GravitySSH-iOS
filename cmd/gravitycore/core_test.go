@@ -12,7 +12,7 @@ import (
 	"github.com/yellowdking/GravitySSH/core/updater"
 )
 
-const testVersion = "2.2.1"
+const testVersion = "2.2.2"
 
 func call[T any](t *testing.T, method, payload string) T {
 	t.Helper()
@@ -126,7 +126,7 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	if !json.Valid([]byte(upd)) {
 		t.Fatalf("checkUpdates invalid json: %s", upd)
 	}
-	if !updater.IsNewerVersion(testVersion, "2.2.2") || updater.IsNewerVersion(testVersion, "2.2.1") {
-		t.Fatal("version comparison for 2.2.1 broken")
+	if !updater.IsNewerVersion(testVersion, "2.2.3") || updater.IsNewerVersion(testVersion, "2.2.2") {
+		t.Fatal("version comparison for 2.2.2 broken")
 	}
 }
