@@ -117,10 +117,12 @@ struct TemplateEditorSheet: View {
 }
 
 struct CommandRunConfirmSheet: View {
+    @EnvironmentObject private var terminal: TerminalStore
     let request: PendingRunRequest
     let onConfirm: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var sshPort = "22"
+    @State private var didSeedPort = false
 
     private var validPort: Int? {
         guard let p = Int(sshPort.trimmingCharacters(in: .whitespaces)), (1...65535).contains(p) else { return nil }
@@ -178,6 +180,16 @@ struct CommandRunConfirmSheet: View {
             .navigationTitle(request.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .onAppear {
+                if !didSeedPort {
+                    didSeedPort = true
+                    if let activePort = terminal.activeSession?.port, activePort > 0 {
+                        sshPort = String(activePort)
+                    } else {
+                        sshPort = "22"
+                    }
+                }
+            }
         }
     }
 }
