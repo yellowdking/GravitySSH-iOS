@@ -3,106 +3,90 @@ import SwiftUI
 struct AutocompletePopupView: View {
     let suggestions: [CompletionItem]
     let inputLine: String
-    let cursorRow: Int
-    let cursorCol: Int
-    let cellWidth: CGFloat
-    let cellHeight: CGFloat
-    let canvasSize: CGSize
-    let padX: CGFloat
-    let padY: CGFloat
+    var cursorRow: Int = 0
+    var cursorCol: Int = 0
+    var cellWidth: CGFloat = 8
+    var cellHeight: CGFloat = 18
+    var canvasSize: CGSize = .zero
+    var padX: CGFloat = 6
+    var padY: CGFloat = 4
     let onSelect: (CompletionItem) -> Void
     let onDismiss: () -> Void
 
-    private static let hiddenDescSources: Set<String> = ["dir", "file", "history", "history_local"]
-
     var topItems: [CompletionItem] {
-        Array(suggestions.prefix(5))
+        Array(suggestions.prefix(8))
     }
 
     var body: some View {
         let items = topItems
-        if !items.isEmpty, canvasSize.width > 0, canvasSize.height > 0 {
-            let rowHeight: CGFloat = 40
-            let headerHeight: CGFloat = 26
-            let fullRowsHeight = CGFloat(items.count) * rowHeight + CGFloat(max(0, items.count - 1))
-            let maxAvailableHeight = max(headerHeight + rowHeight + 6, min(headerHeight + 3 * rowHeight + 18, canvasSize.height - 16))
-            let maxListHeight = max(rowHeight, maxAvailableHeight - headerHeight - 6)
-            let listHeight = min(fullRowsHeight, maxListHeight)
-            let needsScroll = fullRowsHeight > listHeight + 0.5
-            let popupHeight = headerHeight + listHeight + 6
-            let popupWidth = min(280, max(180, canvasSize.width - 16))
-            let gap: CGFloat = 6
-            let margin: CGFloat = 8
-            let cursorTop = padY + CGFloat(cursorRow) * cellHeight
-            let cursorLeft = padX + CGFloat(cursorCol) * cellWidth
+        if !items.isEmpty {
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(items) { item in
+                            AutocompleteChipButton(
+                                item: item,
+                                matchedCount: Self.matchedPrefixCharacterCount(inputLine: inputLine, item: item)
+                            ) {
+                                AgHaptics.selectionTick()
+                                onSelect(item)
+                            }
+                        }
+                    }
+                    .padding(.leading, 8)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 4)
+                }
 
-            let rawY = (cursorRow > 2 && cursorTop - popupHeight - gap >= margin)
-                ? (cursorTop - popupHeight - gap)
-                : (cursorTop + cellHeight + gap)
-            let clampedY = min(max(margin, rawY), max(margin, canvasSize.height - popupHeight - margin))
-            let clampedX = min(max(margin, cursorLeft - 12), max(margin, canvasSize.width - popupWidth - margin))
-
-            VStack(spacing: 0) {
-                HStack {
-                    Text("补全")
-                        .font(.system(size: 10.5, weight: .semibold))
+                Button {
+                    AgHaptics.lightTap()
+                    onDismiss()
+                } label: {
+                    Text("✕")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(AgPalette.textMuted)
-                    Spacer()
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(AgPalette.textMuted)
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .padding(.leading, 10)
+                .buttonStyle(.plain)
                 .padding(.trailing, 4)
-                .frame(height: headerHeight)
-
-                if needsScroll {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        rowsStack(items)
-                    }
-                    .frame(height: listHeight)
-                } else {
-                    rowsStack(items)
-                        .frame(height: listHeight)
-                }
             }
-            .padding(.bottom, 6)
-            .frame(width: popupWidth, height: popupHeight)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(AgPalette.card.opacity(0.96))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(AgPalette.borderStrong, lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.38), radius: 8, y: 3)
-            .position(x: clampedX + popupWidth * 0.5, y: clampedY + popupHeight * 0.5)
+            .frame(height: 36)
+            .background(AgPalette.surface)
         }
     }
 
-    @ViewBuilder
-    private func rowsStack(_ items: [CompletionItem]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                if idx > 0 {
-                    Divider()
-                        .overlay(AgPalette.border)
-                }
-                AutocompleteRowButton(
-                    item: item,
-                    matchedCount: Self.matchedPrefixCharacterCount(inputLine: inputLine, item: item),
-                    hideDesc: Self.hiddenDescSources.contains(item.source)
-                ) {
-                    AgHaptics.selectionTick()
-                    onSelect(item)
-                }
-            }
+    static func badgeInfo(for item: CompletionItem) -> (label: String, color: Color) {
+        switch item.source {
+        case "dir":
+            return ("目录", AgPalette.cyan)
+        case "file":
+            return ("文件", AgPalette.green)
+        case "flag":
+            return ("参数", AgPalette.amber)
+        case "shortcut":
+            return ("快捷", AgPalette.violet)
+        case "history", "history_local":
+            return ("历史", AgPalette.textMuted)
+        default:
+            break
         }
+
+        let cat = item.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let desc = item.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cat == "目录" { return ("目录", AgPalette.cyan) }
+        if cat == "文件" { return ("文件", AgPalette.green) }
+        if cat == "容器" || desc.contains("容器") { return ("容器", AgPalette.cyan) }
+        if cat == "镜像" || desc.contains("镜像") { return ("镜像", AgPalette.violet) }
+        if cat == "Compose" || cat.contains("编排") || desc.contains("编排") { return ("编排", AgPalette.indigoLight) }
+        if cat == "服务" || desc.contains("服务") { return ("服务", AgPalette.green) }
+        if cat == "分支" || desc.contains("分支") { return ("分支", AgPalette.amber) }
+        if cat == "端口" || desc.contains("端口") { return ("端口", AgPalette.cyan) }
+        if cat == "地区" || cat == "区域" || cat.contains("区域") { return ("区域", AgPalette.amber) }
+        if cat == "参数" { return ("参数", AgPalette.amber) }
+        if cat == "快捷" { return ("快捷", AgPalette.violet) }
+        if cat == "历史" { return ("历史", AgPalette.textMuted) }
+        return ("命令", AgPalette.indigoLight)
     }
 
     static func matchedPrefixCharacterCount(inputLine: String, item: CompletionItem) -> Int {
@@ -257,8 +241,6 @@ struct AutocompletePopupView: View {
         )
     }
 
-    /// Matches `query` against `command` with unquoted whitespace runs collapsed, returning how many `Character`s
-    /// from the beginning of `command` correspond to `query`.
     private static func normalizedWhitespaceMatchCount(command: String, query: String) -> Int? {
         guard !query.isEmpty else { return nil }
         let cmdChars = Array(command)
@@ -270,7 +252,6 @@ struct AutocompletePopupView: View {
         var cEsc = false
         var qEsc = false
 
-        // Skip leading unquoted whitespace
         while ci < cmdChars.count && (cmdChars[ci] == " " || cmdChars[ci] == "\t") { ci += 1 }
         while qi < qChars.count && (qChars[qi] == " " || qChars[qi] == "\t") { qi += 1 }
         if qi >= qChars.count { return nil }
@@ -283,7 +264,6 @@ struct AutocompletePopupView: View {
                     return nil
                 }
                 if qi >= qChars.count {
-                    // Query ended with trailing whitespace: highlight through the first whitespace char in command
                     return min(cmdChars.count, ci + 1)
                 }
                 while ci < cmdChars.count && (cmdChars[ci] == " " || cmdChars[ci] == "\t") { ci += 1 }
@@ -325,43 +305,39 @@ struct AutocompletePopupView: View {
     }
 }
 
-private struct AutocompleteRowButton: View {
+private struct AutocompleteChipButton: View {
     let item: CompletionItem
     let matchedCount: Int
-    let hideDesc: Bool
     let action: () -> Void
 
-    private var badgeSpec: (String, Color) {
-        switch item.source {
-        case "dir": return ("目录", AgPalette.cyan)
-        case "file": return ("文件", AgPalette.green)
-        case "flag": return ("参数", AgPalette.amber)
-        case "subcmd": return (item.category.isEmpty ? "命令" : item.category, AgPalette.indigoLight)
-        case "history", "history_local": return ("历史", AgPalette.textMuted)
-        default: return (item.category.isEmpty ? "命令" : item.category, AgPalette.indigoLight)
-        }
-    }
-
     var body: some View {
+        let badge = AutocompletePopupView.badgeInfo(for: item)
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Text(badge.label)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(badge.color)
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(badge.color.opacity(0.16))
+                    )
+
                 highlightedCommandText
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if !hideDesc && !item.description.isEmpty && item.description != badgeSpec.0 {
-                    Text(item.description)
-                        .font(.system(size: 10.5))
-                        .foregroundColor(AgPalette.textMuted)
-                        .lineLimit(1)
-                        .frame(maxWidth: 74, alignment: .trailing)
-                }
-
-                AgBadge(text: badgeSpec.0, color: badgeSpec.1)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 40)
-            .contentShape(Rectangle())
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(AgPalette.cardElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(AgPalette.borderStrong, lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -373,14 +349,193 @@ private struct AutocompleteRowButton: View {
             let head = String(item.command[..<splitIdx])
             let tail = String(item.command[splitIdx...])
             return Text(head)
-                .font(AgFont.mono(12.5, weight: .bold))
+                .font(AgFont.mono(12, weight: .bold))
                 .foregroundColor(AgPalette.cyan)
                 + Text(tail)
-                .font(AgFont.mono(12.5))
+                .font(AgFont.mono(12))
                 .foregroundColor(AgPalette.textPrimary)
         }
         return Text(item.command)
-            .font(AgFont.mono(12.5))
+            .font(AgFont.mono(12))
             .foregroundColor(AgPalette.textPrimary)
+    }
+}
+
+struct ComposeUpdatePromptBarView: View {
+    let prompt: ComposeUpdatePrompt
+    let onDirectUpdate: () -> Void
+    let onProxyUpdate: () -> Void
+    let onDismiss: () -> Void
+
+    private var firstImageLabel: String {
+        let candidate = prompt.images.first(where: \.hasUpdate)?.image ?? prompt.images.first?.image ?? ""
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "compose" }
+        return trimmed
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(AgPalette.cyan)
+                .frame(width: 6, height: 6)
+
+            Text("检测到新版本 · \(firstImageLabel)")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(AgPalette.textPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                AgHaptics.lightTap()
+                onDirectUpdate()
+            } label: {
+                Text("直接更新")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(AgPalette.cyan)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(AgPalette.cyan.opacity(0.14))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(AgPalette.cyan.opacity(0.45), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                AgHaptics.lightTap()
+                onProxyUpdate()
+            } label: {
+                Text("代理更新")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(AgPalette.indigo)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                AgHaptics.lightTap()
+                onDismiss()
+            } label: {
+                Text("✕")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(AgPalette.textMuted)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 36)
+        .background(AgPalette.surface)
+    }
+}
+
+struct ComposeInlineProgressBarView: View {
+    let progress: ComposeUpdateProgressEvent
+
+    private var displayMessage: String {
+        let msg = progress.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !msg.isEmpty {
+            if progress.percent > 0 && progress.percent < 100 && !msg.contains("%") {
+                return "\(msg) \(progress.percent)%"
+            }
+            return msg
+        }
+        if progress.percent > 0 {
+            return "拉取镜像 \(progress.percent)%"
+        }
+        return "处理中..."
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .progressViewStyle(CircularProgressViewStyle(tint: AgPalette.cyan))
+                .scaleEffect(0.75)
+
+            Text(displayMessage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(AgPalette.cyan)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(AgPalette.surface)
+    }
+}
+
+struct SetipSyncPromptBarView: View {
+    let isPushing: Bool
+    let onPush: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(AgPalette.amber)
+                .frame(width: 6, height: 6)
+
+            Text("区域列表可更新")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(AgPalette.textPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                guard !isPushing else { return }
+                AgHaptics.lightTap()
+                onPush()
+            } label: {
+                HStack(spacing: 5) {
+                    if isPushing {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(0.7)
+                    }
+                    Text("更新并推送")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(AgPalette.indigo)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(isPushing)
+
+            Button {
+                AgHaptics.lightTap()
+                onDismiss()
+            } label: {
+                Text("✕")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(AgPalette.textMuted)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 36)
+        .background(AgPalette.surface)
     }
 }
