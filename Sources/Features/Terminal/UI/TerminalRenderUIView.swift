@@ -8,7 +8,12 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
     static let padY: CGFloat = 4
 
     weak var controller: TerminalSessionController? {
-        didSet { if controller !== oldValue { bindController() } }
+        didSet {
+            if controller !== oldValue {
+                oldValue?.onCancelImeComposition = nil
+                bindController()
+            }
+        }
     }
     var touchMode: TouchCursorMode = .auto
     var touchSensitivity: TouchSensitivity = .standard {
@@ -44,6 +49,9 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         backgroundColor = AgPalette.uiBg
         contentMode = .redraw
         setupGestures()
+        onMarkedText = { [weak self] text, _ in
+            self?.controller?.updateComposingPreview(text)
+        }
         onMarkedTextChanged = { [weak self] in self?.setNeedsDisplay() }
         onPasteText = { [weak self] raw in
             guard let ctrl = self?.controller else { return }
@@ -76,6 +84,12 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         cancellables.removeAll()
         cancelFling()
         guard let ctrl = controller else { setNeedsDisplay(); return }
+        ctrl.onCancelImeComposition = { [weak self] in
+            self?.cancelMarkedTextWithoutCommit()
+        }
+        if !markedBuffer.isEmpty {
+            ctrl.updateComposingPreview(markedBuffer)
+        }
         Publishers.Merge4(
             ctrl.$frameVersion.map { _ in () }.eraseToAnyPublisher(),
             ctrl.$selection.map { _ in () }.eraseToAnyPublisher(),
