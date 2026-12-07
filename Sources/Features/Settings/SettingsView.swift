@@ -54,6 +54,7 @@ struct SettingsView: View {
     @EnvironmentObject private var sync: SyncStore
     @EnvironmentObject private var tools: ToolsStore
     @EnvironmentObject private var tunnelsStore: TunnelsStore
+    @EnvironmentObject private var snapshots: SnapshotsStore
     @EnvironmentObject private var settingsStore: SettingsStore
     @Environment(\.openURL) private var openURL
     @State private var fontSizeDraft: Double = 14
@@ -77,7 +78,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = settingsStore.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.2.0" }
+        if trimmed.isEmpty { return "v2.2.1" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
@@ -127,6 +128,11 @@ struct SettingsView: View {
         }
         .onAppear {
             fontSizeDraft = Double(settingsStore.settings.terminalFontSize)
+            Task {
+                await tunnelsStore.refresh()
+                await snapshots.refresh()
+                await sync.refreshOverview()
+            }
         }
         .onChange(of: settingsStore.settings.terminalFontSize) { newValue in
             if !isDraggingFontSlider {
