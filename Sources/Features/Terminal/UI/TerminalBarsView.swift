@@ -94,6 +94,7 @@ struct TerminalToolbarView: View {
     let altActive: Bool
     let canBroadcast: Bool
     let broadcastEnabled: Bool
+    var runningTunnelCount: Int = 0
     let onOpenSftp: () -> Void
     let onOpenOps: () -> Void
     let onOpenTunnels: () -> Void
@@ -144,7 +145,6 @@ struct TerminalToolbarView: View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 iconButton("folder", tint: AgPalette.cyan, action: onOpenSftp)
-                iconButton("point.3.connected.trianglepath.dotted", tint: AgPalette.cyan, action: onOpenTunnels)
                 iconButton("bolt.fill", tint: AgPalette.indigoLight) { onOpenQuickDrawer(0) }
                 iconButton("clock.arrow.circlepath", tint: AgPalette.textSecondary) { onOpenQuickDrawer(2) }
                 iconButton("doc.on.clipboard", tint: AgPalette.textPrimary, action: onPaste)
@@ -181,8 +181,10 @@ struct TerminalToolbarView: View {
                     )
 
                     pillButton(
-                        icon: "point.3.connected.trianglepath.dotted", dotColor: nil, text: "隧道",
-                        active: false, activeColor: AgPalette.cyan, action: onOpenTunnels
+                        icon: "point.3.connected.trianglepath.dotted", dotColor: nil,
+                        text: runningTunnelCount > 0 ? "隧道 \(runningTunnelCount)" : "隧道",
+                        active: runningTunnelCount > 0, activeColor: AgPalette.green,
+                        action: onOpenTunnels
                     )
 
                     pillButton(
