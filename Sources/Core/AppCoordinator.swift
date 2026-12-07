@@ -249,6 +249,25 @@ final class AppCoordinator: ObservableObject {
             if !lock.isLocked { Task { await tools.refreshHistory(serverId: env.serverId ?? "") } }
         case "tunnel:status":
             if let tunnel = env.tunnel { tunnels.applyTunnelEvent(tunnel) }
+        case "setip:sync-prompt":
+            if !lock.isLocked, let prompt = env.setipPrompt {
+                terminal.handleSetipSyncPrompt(prompt)
+            }
+        case "compose:update-available":
+            if !lock.isLocked, let prompt = env.composePrompt {
+                terminal.handleComposeUpdateAvailable(prompt)
+            }
+        case "compose:update-cleared":
+            if !lock.isLocked {
+                let sid = env.sessionId ?? ""
+                let dir = (env.dir?.isEmpty == false ? env.dir : env.path) ?? ""
+                terminal.handleComposeUpdateCleared(sessionId: sid, dir: dir)
+            }
+        case "compose:update-progress":
+            if !lock.isLocked, let prog = env.composeProgress {
+                terminal.handleComposeUpdateProgress(prog)
+                ops.handleComposeUpdateProgress(prog)
+            }
         case "vault:locked":
             lock.applyLockedUICleanup()
         default:
