@@ -4,6 +4,7 @@ import UIKit
 struct BatchExecSheet: View {
     @EnvironmentObject private var hosts: HostsStore
     @EnvironmentObject private var batch: BatchStore
+    @EnvironmentObject private var tools: ToolsStore
     @EnvironmentObject private var toast: ToastCenter
     @Environment(\.dismiss) private var dismiss
 
@@ -122,8 +123,45 @@ struct BatchExecSheet: View {
     private var commandCard: some View {
         AgCard {
             VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("命令")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(AgPalette.textSecondary)
+                    Spacer()
+                    if !tools.shortcuts.isEmpty || !tools.templates.isEmpty {
+                        Menu {
+                            if !tools.shortcuts.isEmpty {
+                                Section("快捷命令") {
+                                    ForEach(tools.shortcuts) { sc in
+                                        Button(sc.name) {
+                                            command = sc.command
+                                        }
+                                    }
+                                }
+                            }
+                            if !tools.templates.isEmpty {
+                                Section("预设模板") {
+                                    ForEach(tools.templates) { tpl in
+                                        Button(tpl.name) {
+                                            command = tpl.command
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text("填充")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundColor(AgPalette.cyan)
+                        }
+                    }
+                }
+
                 AgTextField(
-                    label: "命令",
+                    label: "",
                     placeholder: "uname -a",
                     text: $command,
                     monospaced: true,
@@ -148,6 +186,19 @@ struct BatchExecSheet: View {
 
     private var resultsSection: some View {
         VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("结果 (\(batch.results.count))")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(AgPalette.textSecondary)
+                Spacer()
+                Button("清空") {
+                    batch.clearResults()
+                }
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(AgPalette.textMuted)
+                .disabled(batch.isExecuting)
+            }
+
             ForEach(batch.results) { item in
                 AgCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -157,8 +208,9 @@ struct BatchExecSheet: View {
                                 .foregroundColor(AgPalette.textPrimary)
                                 .lineLimit(1)
 
+                            let failBadge = item.exitCode != 0 ? "失败 · 退出码 \(item.exitCode)" : "失败"
                             AgBadge(
-                                text: item.ok ? "成功 \(item.durationMs)ms" : "失败",
+                                text: item.ok ? "成功 \(item.durationMs)ms" : failBadge,
                                 color: item.ok ? AgPalette.green : AgPalette.red
                             )
 
