@@ -75,6 +75,8 @@ class TerminalKeyResponderView: UIView, UITextInput {
     var onSearchShortcut: (() -> Void)?
     var onResponderStateChanged: ((Bool) -> Void)?
     var onMarkedTextChanged: (() -> Void)?
+    var onMarkedText: ((String, NSRange) -> Void)?
+    var onInterceptTab: (() -> Bool)?
 
     private(set) var markedBuffer: String = ""
     private var markedSelectedNSRange = NSRange(location: 0, length: 0)
@@ -131,7 +133,26 @@ class TerminalKeyResponderView: UIView, UITextInput {
         if !markedBuffer.isEmpty {
             markedBuffer = ""
             markedSelectedNSRange = NSRange(location: 0, length: 0)
+            onMarkedText?("", markedSelectedNSRange)
             onMarkedTextChanged?()
+        }
+    }
+
+    func cancelMarkedTextWithoutCommit() {
+        guard !markedBuffer.isEmpty else {
+            onMarkedText?("", NSRange(location: 0, length: 0))
+            return
+        }
+        inputDelegate?.selectionWillChange(self)
+        inputDelegate?.textWillChange(self)
+        markedBuffer = ""
+        markedSelectedNSRange = NSRange(location: 0, length: 0)
+        onMarkedText?("", markedSelectedNSRange)
+        onMarkedTextChanged?()
+        inputDelegate?.textDidChange(self)
+        inputDelegate?.selectionDidChange(self)
+        if isFirstResponder {
+            reloadInputViews()
         }
     }
 
@@ -170,6 +191,7 @@ class TerminalKeyResponderView: UIView, UITextInput {
             markedBuffer.removeLast()
             markedSelectedNSRange = NSRange(location: markedBuffer.utf16.count, length: 0)
             inputDelegate?.textDidChange(self)
+            onMarkedText?(markedBuffer, markedSelectedNSRange)
             onMarkedTextChanged?()
             return
         }
@@ -205,6 +227,7 @@ class TerminalKeyResponderView: UIView, UITextInput {
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         markedBuffer = markedText ?? ""
         markedSelectedNSRange = selectedRange
+        onMarkedText?(markedBuffer, markedSelectedNSRange)
         onMarkedTextChanged?()
     }
 
@@ -213,6 +236,7 @@ class TerminalKeyResponderView: UIView, UITextInput {
         let committed = markedBuffer
         markedBuffer = ""
         markedSelectedNSRange = NSRange(location: 0, length: 0)
+        onMarkedText?("", markedSelectedNSRange)
         onMarkedTextChanged?()
         onCommitText?(committed)
     }
@@ -229,6 +253,7 @@ class TerminalKeyResponderView: UIView, UITextInput {
         if !markedBuffer.isEmpty {
             markedBuffer = ""
             markedSelectedNSRange = NSRange(location: 0, length: 0)
+            onMarkedText?("", markedSelectedNSRange)
             onMarkedTextChanged?()
         }
         if !text.isEmpty { insertText(text) }
@@ -330,7 +355,10 @@ class TerminalKeyResponderView: UIView, UITextInput {
     }
 
     @objc private func handleEscKey() { onSendSpecialKey?(.esc) }
-    @objc private func handleTabKey() { onSendSpecialKey?(.tab) }
+    @objc private func handleTabKey() {
+        if onInterceptTab?() == true { return }
+        onSendSpecialKey?(.tab)
+    }
     @objc private func handleBackTabKey() { onSendRawSequence?("\u{1B}[Z") }
     @objc private func handleHomeKey() { onSendSpecialKey?(.home) }
     @objc private func handleEndKey() { onSendSpecialKey?(.end) }
@@ -388,6 +416,7 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
     let onCopySelection: () -> Void
     let onRequestPaste: () -> Void
     let onToggleSearch: () -> Void
+    var onAcceptTopCompletion: (() -> Bool)? = nil
 
     func makeUIView(context: Context) -> TerminalCanvasUIView {
         let view = TerminalCanvasUIView(frame: .zero)
@@ -444,6 +473,7 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
         view.onCopyShortcut = onCopySelection
         view.onPasteShortcut = onRequestPaste
         view.onSearchShortcut = onToggleSearch
+        view.onInterceptTab = onAcceptTopCompletion
         view.onGridResize = onResize
         view.onFontSizeChanged = onFontSizeChanged
         view.onFontSizeCommitted = onFontSizeCommitted
