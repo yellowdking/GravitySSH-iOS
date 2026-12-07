@@ -92,24 +92,24 @@ struct TerminalWorkspaceView: View {
                         initialTab: quickDrawerTab ?? 0
                     ) { cmd, autoExec in
                         if autoExec {
-                            terminal.executeTerminalCommand(sessionId: session.sessionId, command: cmd)
+                            toolsRunRawCommand(sessionId: session.sessionId, command: cmd)
                         } else {
-                            terminal.fillTerminalInput(sessionId: session.sessionId, text: cmd)
+                            toolsFillRawCommand(sessionId: session.sessionId, command: cmd)
                         }
                     }
                     .injectStores(app)
                 }
-                .onChange(of: session.sftpReady) { ready in
-                    if ready && terminal.pendingAutoOpenSftpSessionId == session.sessionId {
-                        terminal.pendingAutoOpenSftpSessionId = nil
-                        keyboardFocused = false; AgKeyboard.dismiss(); showSftpSheet = true
-                    }
+                .onChange(of: session.sftpReady) { _ in
+                    consumePendingAutoOpenSftpIfReady(for: session)
+                }
+                .onChange(of: session.sessionId) { _ in
+                    consumePendingAutoOpenSftpIfReady(for: session)
+                }
+                .onChange(of: terminal.pendingAutoOpenSftpSessionId) { _ in
+                    consumePendingAutoOpenSftpIfReady(for: session)
                 }
                 .onAppear {
-                    if session.sftpReady && terminal.pendingAutoOpenSftpSessionId == session.sessionId {
-                        terminal.pendingAutoOpenSftpSessionId = nil
-                        keyboardFocused = false; AgKeyboard.dismiss(); showSftpSheet = true
-                    }
+                    consumePendingAutoOpenSftpIfReady(for: session)
                 }
             } else {
                 AgEmptyState(icon: "terminal", title: "暂无会话", actionTitle: "选择主机") {
@@ -120,11 +120,29 @@ struct TerminalWorkspaceView: View {
         .onAppear { liveFontSize = CGFloat(settingsStore.settings.terminalFontSize) }
         .onChange(of: settingsStore.settings.terminalFontSize) { liveFontSize = CGFloat($0) }
     }
+
+    private func consumePendingAutoOpenSftpIfReady(for session: SessionInfo) {
+        if session.sftpReady && terminal.pendingAutoOpenSftpSessionId == session.sessionId {
+            terminal.pendingAutoOpenSftpSessionId = nil
+            keyboardFocused = false
+            AgKeyboard.dismiss()
+            showSftpSheet = true
+        }
+    }
+
+    private func toolsRunRawCommand(sessionId: String, command: String) {
+        Task { await app.tools.runAdHocCommand(command, sessionId: sessionId, execute: true) }
+    }
+
+    private func toolsFillRawCommand(sessionId: String, command: String) {
+        app.tools.fillAdHocCommand(command, sessionId: sessionId)
+    }
 }
 
 private struct ActiveTerminalSessionContainer: View {
     @EnvironmentObject private var terminal: TerminalStore
     @EnvironmentObject private var settingsStore: SettingsStore
+    @EnvironmentObject private var tunnelsStore: TunnelsStore
     @EnvironmentObject private var toast: ToastCenter
     let session: SessionInfo
     @ObservedObject var ctrl: TerminalSessionController
@@ -149,6 +167,15 @@ private struct ActiveTerminalSessionContainer: View {
             && dismissedInputLine != ctrl.currentInputLine && !terminal.completions.isEmpty
     }
 
+    private var activeTunnelCount: Int {
+        tunnelsStore.runningCount
+    }
+
+    private var activeBroadcastCount: Int {
+        let targets = terminal.connectedBroadcastTargetIds
+        return targets.contains(session.sessionId) ? targets.count : 0
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             TerminalToolbarView(
@@ -164,6 +191,7 @@ private struct ActiveTerminalSessionContainer: View {
                 altActive: ctrl.altActive,
                 canBroadcast: terminal.sessions.count >= 2,
                 broadcastEnabled: terminal.broadcastEnabled,
+                runningTunnelCount: activeTunnelCount,
                 onOpenSftp: { openConnectedSheet { showSftpSheet = true } },
                 onOpenOps: { openConnectedSheet { showOpsSheet = true } },
                 onOpenTunnels: { keyboardFocused = false; AgKeyboard.dismiss(); showTunnelsSheet = true },
@@ -202,6 +230,28 @@ private struct ActiveTerminalSessionContainer: View {
                 MonitorBarView(metrics: metrics) {
                     openConnectedSheet { showOpsSheet = true }
                 }
+            }
+
+            if activeBroadcastCount >= 2 {
+                Divider().overlay(AgPalette.amber.opacity(0.35))
+                HStack(spacing: 6) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(AgPalette.amber)
+                    Text("广播输入 · \(activeBroadcastCount) 台主机")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(AgPalette.amber)
+                    Spacer()
+                    Button("关闭") {
+                        AgHaptics.lightTap()
+                        terminal.broadcastEnabled = false
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(AgPalette.amber)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(AgPalette.amber.opacity(0.14))
             }
 
             Divider().overlay(AgPalette.border)
