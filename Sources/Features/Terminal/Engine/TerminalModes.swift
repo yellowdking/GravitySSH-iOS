@@ -307,10 +307,10 @@ enum AnsiSgrHelper {
                     case 27: st.inverse = false
                     case 30...37: st.fg = TerminalColors.ansi256(code - 30)
                     case 38: ext = .fgMode
-                    case 39: st.fg = TerminalColors.defaultFG
+                    case 39: st.fg = TerminalColors.sentinelDefaultFG
                     case 40...47: st.bg = TerminalColors.ansi256(code - 40)
                     case 48: ext = .bgMode
-                    case 49: st.bg = TerminalColors.defaultBG
+                    case 49: st.bg = TerminalColors.sentinelDefaultBG
                     case 90...97: st.fg = TerminalColors.ansi256(code - 90 + 8)
                     case 100...107: st.bg = TerminalColors.ansi256(code - 100 + 8)
                     default: break
