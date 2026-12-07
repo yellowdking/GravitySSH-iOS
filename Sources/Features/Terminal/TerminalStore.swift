@@ -82,6 +82,7 @@ final class TerminalStore: ObservableObject {
     var onSessionsChanged: ((Set<String>) -> Void)?
 
     private var completionTask: Task<Void, Never>?
+    private var completionReqSeq: UInt64 = 0
     var resizeTasks: [String: Task<Void, Never>] = [:]
 
     init(
@@ -151,6 +152,7 @@ final class TerminalStore: ObservableObject {
         resizeTasks.values.forEach { $0.cancel() }
         resizeTasks.removeAll()
         completionTask?.cancel()
+        completionReqSeq &+= 1
         controllerRegistry.removeAll()
         terminalControllers.removeAll()
         sessions.removeAll()
@@ -307,26 +309,84 @@ final class TerminalStore: ObservableObject {
 
     // MARK: - Autocomplete & metrics
 
-    func fetchCompletions(input: String, sessionId: String) {
+    func effectiveInputLine(for sessionId: String) -> String {
+        terminalControllers[sessionId]?.effectiveInputLine ?? ""
+    }
+
+    static func completionDebounceNanoseconds(input: String, immediate: Bool) -> UInt64 {
+        if immediate || input.unicodeScalars.count <= 1 || input.hasSuffix("/") || input.hasSuffix(" ") {
+            return 0
+        }
+        return 35_000_000
+    }
+
+    func fetchCompletions(input: String, sessionId: String, immediate: Bool = false) {
         completionTask?.cancel()
+        completionReqSeq &+= 1
+        let seq = completionReqSeq
         guard settings.autocompleteEnabled, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             completions = []
             return
         }
         let serverId = sessions.first(where: { $0.sessionId == sessionId })?.serverId ?? ""
+        let delayNs = Self.completionDebounceNanoseconds(input: input, immediate: immediate)
         completionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 70_000_000)
-            guard !Task.isCancelled, let self else { return }
+            if delayNs > 0 {
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+            guard !Task.isCancelled, let self,
+                  seq == self.completionReqSeq,
+                  self.activeSessionId == sessionId,
+                  self.effectiveInputLine(for: sessionId) == input else { return }
             let items: [CompletionItem] = (try? await self.core.call(
                 "suggestCommands", SuggestPayload(input: input, serverId: serverId, sessionId: sessionId)
             )) ?? []
-            if !Task.isCancelled { self.completions = Array(items.prefix(5)) }
+            guard !Task.isCancelled,
+                  seq == self.completionReqSeq,
+                  self.activeSessionId == sessionId,
+                  self.effectiveInputLine(for: sessionId) == input else { return }
+            self.completions = Array(items.prefix(5))
+        }
+    }
+
+    func refreshActiveCompletionsImmediate() {
+        guard settings.autocompleteEnabled else {
+            clearCompletions()
+            return
+        }
+        guard let sid = activeSessionId else {
+            clearCompletions()
+            return
+        }
+        let line = effectiveInputLine(for: sid)
+        if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            clearCompletions()
+        } else {
+            fetchCompletions(input: line, sessionId: sid, immediate: true)
         }
     }
 
     func clearCompletions() {
         completionTask?.cancel()
+        completionReqSeq &+= 1
         if !completions.isEmpty { completions = [] }
+    }
+
+    func applyCompletion(_ item: CompletionItem, sessionId: String) {
+        let targets = broadcastTargets(for: sessionId)
+        if targets.count >= 2 {
+            for targetSid in targets {
+                if let targetCtrl = terminalControllers[targetSid] {
+                    _ = targetCtrl.applyCompletion(item, sendDirectlyToOwnSession: true)
+                } else if let wireData = item.insertText.data(using: .utf8), !wireData.isEmpty {
+                    core.writeInput(sessionId: targetSid, data: wireData)
+                }
+            }
+        } else if let ctrl = terminalControllers[sessionId] {
+            _ = ctrl.applyCompletion(item, sendDirectlyToOwnSession: false)
+        } else if let wireData = item.insertText.data(using: .utf8), !wireData.isEmpty {
+            sendTerminalBytes(sessionId: sessionId, data: wireData)
+        }
     }
 
     func pollMetricsIfNeeded(sessionId: String) async {
@@ -340,12 +400,13 @@ final class TerminalStore: ObservableObject {
 
     // MARK: - Controller factory
 
-    func makeTerminalController(sessionId: String, cols: Int, rows: Int) -> TerminalSessionController {
+    func makeTerminalController(sessionId: String, cols: Int, rows: Int, tmuxAutoAttach: Bool = false) -> TerminalSessionController {
         let registry = self.controllerRegistry
         let coreBridge = self.core
         let bcast = self.broadcastBox
         return TerminalSessionController(
             sessionId: sessionId, initialCols: cols, initialRows: rows,
+            tmuxAutoAttach: tmuxAutoAttach,
             keywordHighlightEnabled: { registry.isKeywordHighlightEnabled() },
             onCwdDetected: { [weak self] remotePath in
                 Task { @MainActor [weak self] in self?.handleOsc7CwdDetected(sessionId: sessionId, path: remotePath) }
@@ -369,6 +430,10 @@ final class TerminalStore: ObservableObject {
         guard sessions.contains(where: { $0.sessionId == sessionId }) else { return }
         activeSessionId = sessionId
         clearCompletions()
+        let line = effectiveInputLine(for: sessionId)
+        if settings.autocompleteEnabled && !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fetchCompletions(input: line, sessionId: sessionId, immediate: true)
+        }
     }
 
     func connect(server: ServerView, cols: Int = 80, rows: Int = 24) async {
@@ -390,7 +455,12 @@ final class TerminalStore: ObservableObject {
                 return
             }
             sessions.removeAll { $0.sessionId == placeholderId }
-            let controller = makeTerminalController(sessionId: info.sessionId, cols: cols, rows: rows)
+            let controller = makeTerminalController(
+                sessionId: info.sessionId,
+                cols: cols,
+                rows: rows,
+                tmuxAutoAttach: server.tmuxAutoAttach
+            )
             controllerRegistry.set(controller, for: info.sessionId)
             terminalControllers[info.sessionId] = controller
 
