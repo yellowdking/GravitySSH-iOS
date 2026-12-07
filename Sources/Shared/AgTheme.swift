@@ -1,32 +1,306 @@
 import SwiftUI
 import UIKit
 
-enum AgPalette {
-    static let bg = Color(red: Double(0x0B) / 255.0, green: Double(0x0D) / 255.0, blue: Double(0x12) / 255.0)
-    static let surface = Color(red: Double(0x10) / 255.0, green: Double(0x13) / 255.0, blue: Double(0x1A) / 255.0)
-    static let card = Color(red: Double(0x15) / 255.0, green: Double(0x19) / 255.0, blue: Double(0x22) / 255.0)
-    static let cardElevated = Color(red: Double(0x1B) / 255.0, green: Double(0x20) / 255.0, blue: Double(0x2C) / 255.0)
-    static let border = Color.white.opacity(0.08)
-    static let borderStrong = Color.white.opacity(0.16)
-    static let cyan = Color(red: Double(0x38) / 255.0, green: Double(0xBD) / 255.0, blue: Double(0xF8) / 255.0)
-    static let indigo = Color(red: Double(0x63) / 255.0, green: Double(0x66) / 255.0, blue: Double(0xF1) / 255.0)
-    static let green = Color(red: Double(0x22) / 255.0, green: Double(0xC5) / 255.0, blue: Double(0x5E) / 255.0)
-    static let amber = Color(red: Double(0xF5) / 255.0, green: Double(0x9E) / 255.0, blue: Double(0x0B) / 255.0)
-    static let red = Color(red: Double(0xEF) / 255.0, green: Double(0x44) / 255.0, blue: Double(0x44) / 255.0)
-    static let violet = Color(red: Double(0xA7) / 255.0, green: Double(0x8B) / 255.0, blue: Double(0xFA) / 255.0)
-    static let indigoLight = Color(red: Double(0x81) / 255.0, green: Double(0x8C) / 255.0, blue: Double(0xF8) / 255.0)
-    static let textPrimary = Color(red: Double(0xF1) / 255.0, green: Double(0xF5) / 255.0, blue: Double(0xF9) / 255.0)
-    static let textSecondary = Color(red: Double(0x94) / 255.0, green: Double(0xA3) / 255.0, blue: Double(0xB8) / 255.0)
-    static let textMuted = Color(red: Double(0x64) / 255.0, green: Double(0x74) / 255.0, blue: Double(0x8B) / 255.0)
+extension Notification.Name {
+    static let agSkinDidChange = Notification.Name("com.yellowdking.gravityssh.skinDidChange")
+}
 
-    static let uiBg = UIColor(red: CGFloat(0x0B) / 255.0, green: CGFloat(0x0D) / 255.0, blue: CGFloat(0x12) / 255.0, alpha: 1.0)
-    static let uiSurface = UIColor(red: CGFloat(0x10) / 255.0, green: CGFloat(0x13) / 255.0, blue: CGFloat(0x1A) / 255.0, alpha: 1.0)
-    static let uiCard = UIColor(red: CGFloat(0x15) / 255.0, green: CGFloat(0x19) / 255.0, blue: CGFloat(0x22) / 255.0, alpha: 1.0)
-    static let uiCardElevated = UIColor(red: CGFloat(0x1B) / 255.0, green: CGFloat(0x20) / 255.0, blue: CGFloat(0x2C) / 255.0, alpha: 1.0)
-    static let uiCyan = UIColor(red: CGFloat(0x38) / 255.0, green: CGFloat(0xBD) / 255.0, blue: CGFloat(0xF8) / 255.0, alpha: 1.0)
-    static let uiIndigo = UIColor(red: CGFloat(0x63) / 255.0, green: CGFloat(0x66) / 255.0, blue: CGFloat(0xF1) / 255.0, alpha: 1.0)
-    static let uiIndigoLight = UIColor(red: CGFloat(0x81) / 255.0, green: CGFloat(0x8C) / 255.0, blue: CGFloat(0xF8) / 255.0, alpha: 1.0)
-    static let uiAmber = UIColor(red: CGFloat(0xF5) / 255.0, green: CGFloat(0x9E) / 255.0, blue: CGFloat(0x0B) / 255.0, alpha: 1.0)
+enum AgSkin: String, CaseIterable, Codable, Sendable {
+    case dark = "dark"
+    case minimalLight = "minimal_light"
+    case appleGlass = "apple_glass"
+    case celadonJade = "celadon_jade"
+
+    var label: String {
+        switch self {
+        case .dark: return "深空暗夜"
+        case .minimalLight: return "白灰极简"
+        case .appleGlass: return "苹果玻璃"
+        case .celadonJade: return "青花翠绿"
+        }
+    }
+
+    var isLight: Bool {
+        switch self {
+        case .dark, .appleGlass: return false
+        case .minimalLight, .celadonJade: return true
+        }
+    }
+
+    var isGlass: Bool {
+        self == .appleGlass
+    }
+
+    var swatchColors: (bg: Color, primary: Color, accent: Color) {
+        let p = AgPalette.tokens(for: self)
+        return (p.bg, p.indigo, p.cyan)
+    }
+
+    static func from(_ raw: String?) -> AgSkin {
+        guard let cleaned = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !cleaned.isEmpty,
+              let matched = AgSkin(rawValue: cleaned) else {
+            return .dark
+        }
+        return matched
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try? decoder.singleValueContainer().decode(String.self)
+        self = Self.from(raw)
+    }
+}
+
+struct AgSkinTokens: Sendable {
+    let bg: Color
+    let surface: Color
+    let card: Color
+    let cardElevated: Color
+    let border: Color
+    let borderStrong: Color
+    let cyan: Color
+    let indigo: Color
+    let green: Color
+    let amber: Color
+    let red: Color
+    let violet: Color
+    let indigoLight: Color
+    let textPrimary: Color
+    let textSecondary: Color
+    let textMuted: Color
+
+    let uiBg: UIColor
+    let uiSurface: UIColor
+    let uiCard: UIColor
+    let uiCardElevated: UIColor
+    let uiCyan: UIColor
+    let uiIndigo: UIColor
+    let uiIndigoLight: UIColor
+    let uiAmber: UIColor
+    let uiTextPrimary: UIColor
+    let uiTextSecondary: UIColor
+    let uiTextMuted: UIColor
+    let uiBarShadow: UIColor
+}
+
+enum AgPalette {
+    private static let skinLock = NSLock()
+    private static var _currentSkin: AgSkin = .dark
+
+    static var currentSkin: AgSkin {
+        skinLock.lock()
+        defer { skinLock.unlock() }
+        return _currentSkin
+    }
+
+    static func setCurrentSkinValue(_ skin: AgSkin) {
+        skinLock.lock()
+        _currentSkin = skin
+        skinLock.unlock()
+    }
+
+    @MainActor
+    static func applySkin(_ skin: AgSkin) {
+        let changed: Bool = {
+            skinLock.lock()
+            defer { skinLock.unlock() }
+            if _currentSkin == skin { return false }
+            _currentSkin = skin
+            return true
+        }()
+        let isRunningUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if !isRunningUnitTests {
+            configureGlobalAppearance()
+            refreshOpenWindowBars()
+        }
+        if changed {
+            NotificationCenter.default.post(name: .agSkinDidChange, object: skin)
+        }
+    }
+
+    private static func rgbColor(_ hex: UInt32, alpha: Double = 1.0) -> Color {
+        Color(
+            red: Double((hex >> 16) & 0xFF) / 255.0,
+            green: Double((hex >> 8) & 0xFF) / 255.0,
+            blue: Double(hex & 0xFF) / 255.0,
+            opacity: alpha
+        )
+    }
+
+    private static func uiRGB(_ hex: UInt32, alpha: CGFloat = 1.0) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(hex & 0xFF) / 255.0,
+            alpha: alpha
+        )
+    }
+
+    private static let darkTokens = AgSkinTokens(
+        bg: rgbColor(0x0B0D12),
+        surface: rgbColor(0x10131A),
+        card: rgbColor(0x151922),
+        cardElevated: rgbColor(0x1B202C),
+        border: Color.white.opacity(0.08),
+        borderStrong: Color.white.opacity(0.16),
+        cyan: rgbColor(0x38BDF8),
+        indigo: rgbColor(0x6366F1),
+        green: rgbColor(0x22C55E),
+        amber: rgbColor(0xF59E0B),
+        red: rgbColor(0xEF4444),
+        violet: rgbColor(0xA78BFA),
+        indigoLight: rgbColor(0x818CF8),
+        textPrimary: rgbColor(0xF1F5F9),
+        textSecondary: rgbColor(0x94A3B8),
+        textMuted: rgbColor(0x64748B),
+        uiBg: uiRGB(0x0B0D12),
+        uiSurface: uiRGB(0x10131A),
+        uiCard: uiRGB(0x151922),
+        uiCardElevated: uiRGB(0x1B202C),
+        uiCyan: uiRGB(0x38BDF8),
+        uiIndigo: uiRGB(0x6366F1),
+        uiIndigoLight: uiRGB(0x818CF8),
+        uiAmber: uiRGB(0xF59E0B),
+        uiTextPrimary: uiRGB(0xF1F5F9),
+        uiTextSecondary: uiRGB(0x94A3B8),
+        uiTextMuted: uiRGB(0x64748B),
+        uiBarShadow: UIColor.white.withAlphaComponent(0.08)
+    )
+
+    private static let minimalLightTokens = AgSkinTokens(
+        bg: rgbColor(0xF5F6F8),
+        surface: rgbColor(0xECEEF2),
+        card: rgbColor(0xFFFFFF),
+        cardElevated: rgbColor(0xF8FAFC),
+        border: rgbColor(0x0F172A, alpha: 0.10),
+        borderStrong: rgbColor(0x0F172A, alpha: 0.18),
+        cyan: rgbColor(0x0284C7),
+        indigo: rgbColor(0x18181B),
+        green: rgbColor(0x16A34A),
+        amber: rgbColor(0xD97706),
+        red: rgbColor(0xDC2626),
+        violet: rgbColor(0x7C3AED),
+        indigoLight: rgbColor(0x334155),
+        textPrimary: rgbColor(0x111827),
+        textSecondary: rgbColor(0x4B5563),
+        textMuted: rgbColor(0x9CA3AF),
+        uiBg: uiRGB(0xF5F6F8),
+        uiSurface: uiRGB(0xECEEF2),
+        uiCard: uiRGB(0xFFFFFF),
+        uiCardElevated: uiRGB(0xF8FAFC),
+        uiCyan: uiRGB(0x0284C7),
+        uiIndigo: uiRGB(0x18181B),
+        uiIndigoLight: uiRGB(0x334155),
+        uiAmber: uiRGB(0xD97706),
+        uiTextPrimary: uiRGB(0x111827),
+        uiTextSecondary: uiRGB(0x4B5563),
+        uiTextMuted: uiRGB(0x9CA3AF),
+        uiBarShadow: uiRGB(0x0F172A, alpha: 0.10)
+    )
+
+    private static let appleGlassTokens = AgSkinTokens(
+        bg: rgbColor(0x0E1628),
+        surface: rgbColor(0x16223B, alpha: 0.72),
+        card: rgbColor(0x1E2D4D, alpha: 0.56),
+        cardElevated: rgbColor(0x26385E, alpha: 0.68),
+        border: Color.white.opacity(0.20),
+        borderStrong: Color.white.opacity(0.32),
+        cyan: rgbColor(0x64D2FF),
+        indigo: rgbColor(0x0A84FF),
+        green: rgbColor(0x30D158),
+        amber: rgbColor(0xFF9F0A),
+        red: rgbColor(0xFF453A),
+        violet: rgbColor(0xBF5AF2),
+        indigoLight: rgbColor(0x5AC8FA),
+        textPrimary: rgbColor(0xF0F6FF),
+        textSecondary: rgbColor(0xB4C6E7),
+        textMuted: rgbColor(0x7D93BA),
+        uiBg: uiRGB(0x0E1628),
+        uiSurface: uiRGB(0x16223B, alpha: 0.72),
+        uiCard: uiRGB(0x1E2D4D, alpha: 0.56),
+        uiCardElevated: uiRGB(0x26385E, alpha: 0.68),
+        uiCyan: uiRGB(0x64D2FF),
+        uiIndigo: uiRGB(0x0A84FF),
+        uiIndigoLight: uiRGB(0x5AC8FA),
+        uiAmber: uiRGB(0xFF9F0A),
+        uiTextPrimary: uiRGB(0xF0F6FF),
+        uiTextSecondary: uiRGB(0xB4C6E7),
+        uiTextMuted: uiRGB(0x7D93BA),
+        uiBarShadow: UIColor.white.withAlphaComponent(0.20)
+    )
+
+    private static let celadonJadeTokens = AgSkinTokens(
+        bg: rgbColor(0xEDF5F1),
+        surface: rgbColor(0xE2EFEA),
+        card: rgbColor(0xFAFDFB),
+        cardElevated: rgbColor(0xF0F8F4),
+        border: rgbColor(0xBBD7CC),
+        borderStrong: rgbColor(0x99C4B5),
+        cyan: rgbColor(0x1E40AF),
+        indigo: rgbColor(0x0D9488),
+        green: rgbColor(0x059669),
+        amber: rgbColor(0xD97706),
+        red: rgbColor(0xC81E1E),
+        violet: rgbColor(0x0284C7),
+        indigoLight: rgbColor(0x059669),
+        textPrimary: rgbColor(0x0F2922),
+        textSecondary: rgbColor(0x3B5E54),
+        textMuted: rgbColor(0x6E9287),
+        uiBg: uiRGB(0xEDF5F1),
+        uiSurface: uiRGB(0xE2EFEA),
+        uiCard: uiRGB(0xFAFDFB),
+        uiCardElevated: uiRGB(0xF0F8F4),
+        uiCyan: uiRGB(0x1E40AF),
+        uiIndigo: uiRGB(0x0D9488),
+        uiIndigoLight: uiRGB(0x059669),
+        uiAmber: uiRGB(0xD97706),
+        uiTextPrimary: uiRGB(0x0F2922),
+        uiTextSecondary: uiRGB(0x3B5E54),
+        uiTextMuted: uiRGB(0x6E9287),
+        uiBarShadow: uiRGB(0x99C4B5, alpha: 0.55)
+    )
+
+    static func tokens(for skin: AgSkin) -> AgSkinTokens {
+        switch skin {
+        case .dark: return darkTokens
+        case .minimalLight: return minimalLightTokens
+        case .appleGlass: return appleGlassTokens
+        case .celadonJade: return celadonJadeTokens
+        }
+    }
+
+    private static var activeTokens: AgSkinTokens {
+        tokens(for: currentSkin)
+    }
+
+    static var bg: Color { activeTokens.bg }
+    static var surface: Color { activeTokens.surface }
+    static var card: Color { activeTokens.card }
+    static var cardElevated: Color { activeTokens.cardElevated }
+    static var border: Color { activeTokens.border }
+    static var borderStrong: Color { activeTokens.borderStrong }
+    static var cyan: Color { activeTokens.cyan }
+    static var indigo: Color { activeTokens.indigo }
+    static var green: Color { activeTokens.green }
+    static var amber: Color { activeTokens.amber }
+    static var red: Color { activeTokens.red }
+    static var violet: Color { activeTokens.violet }
+    static var indigoLight: Color { activeTokens.indigoLight }
+    static var textPrimary: Color { activeTokens.textPrimary }
+    static var textSecondary: Color { activeTokens.textSecondary }
+    static var textMuted: Color { activeTokens.textMuted }
+
+    static var uiBg: UIColor { activeTokens.uiBg }
+    static var uiSurface: UIColor { activeTokens.uiSurface }
+    static var uiCard: UIColor { activeTokens.uiCard }
+    static var uiCardElevated: UIColor { activeTokens.uiCardElevated }
+    static var uiCyan: UIColor { activeTokens.uiCyan }
+    static var uiIndigo: UIColor { activeTokens.uiIndigo }
+    static var uiIndigoLight: UIColor { activeTokens.uiIndigoLight }
+    static var uiAmber: UIColor { activeTokens.uiAmber }
+    static var uiTextPrimary: UIColor { activeTokens.uiTextPrimary }
+    static var uiTextSecondary: UIColor { activeTokens.uiTextSecondary }
+    static var uiTextMuted: UIColor { activeTokens.uiTextMuted }
 
     static let serverColorSwatches: [String] = [
         "#6366F1",
@@ -52,42 +326,189 @@ enum AgPalette {
         return Color(red: r, green: g, blue: b)
     }
 
-    static func configureGlobalAppearance() {
+    static func buildBarAppearances(for skin: AgSkin = currentSkin) -> (UINavigationBarAppearance, UITabBarAppearance) {
+        let tok = tokens(for: skin)
         let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithOpaqueBackground()
-        navAppearance.backgroundColor = uiSurface
-        navAppearance.shadowColor = UIColor.white.withAlphaComponent(0.08)
-        navAppearance.titleTextAttributes = [
-            .foregroundColor: UIColor(red: CGFloat(0xF1) / 255.0, green: CGFloat(0xF5) / 255.0, blue: CGFloat(0xF9) / 255.0, alpha: 1.0)
-        ]
+        if skin.isGlass {
+            navAppearance.configureWithDefaultBackground()
+            navAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            navAppearance.backgroundColor = tok.uiSurface.withAlphaComponent(0.36)
+        } else {
+            navAppearance.configureWithOpaqueBackground()
+            navAppearance.backgroundColor = tok.uiSurface
+        }
+        navAppearance.shadowColor = tok.uiBarShadow
+        navAppearance.titleTextAttributes = [.foregroundColor: tok.uiTextPrimary]
         navAppearance.largeTitleTextAttributes = navAppearance.titleTextAttributes
-        UINavigationBar.appearance().standardAppearance = navAppearance
-        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
-        UINavigationBar.appearance().compactAppearance = navAppearance
-        UINavigationBar.appearance().tintColor = uiCyan
 
         let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithOpaqueBackground()
-        tabAppearance.backgroundColor = uiSurface
-        tabAppearance.shadowColor = UIColor.white.withAlphaComponent(0.08)
+        if skin.isGlass {
+            tabAppearance.configureWithDefaultBackground()
+            tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            tabAppearance.backgroundColor = tok.uiSurface.withAlphaComponent(0.36)
+        } else {
+            tabAppearance.configureWithOpaqueBackground()
+            tabAppearance.backgroundColor = tok.uiSurface
+        }
+        tabAppearance.shadowColor = tok.uiBarShadow
+        let selectedTabColor = skin.isLight ? tok.uiIndigo : tok.uiCyan
         let layouts = [
             tabAppearance.stackedLayoutAppearance,
             tabAppearance.inlineLayoutAppearance,
             tabAppearance.compactInlineLayoutAppearance
         ]
         for item in layouts {
-            item.normal.iconColor = UIColor(red: CGFloat(0x64) / 255.0, green: CGFloat(0x74) / 255.0, blue: CGFloat(0x8B) / 255.0, alpha: 1.0)
-            item.normal.titleTextAttributes = [
-                .foregroundColor: UIColor(red: CGFloat(0x64) / 255.0, green: CGFloat(0x74) / 255.0, blue: CGFloat(0x8B) / 255.0, alpha: 1.0)
-            ]
-            item.selected.iconColor = uiCyan
-            item.selected.titleTextAttributes = [.foregroundColor: uiCyan]
-            item.normal.badgeBackgroundColor = uiIndigo
-            item.selected.badgeBackgroundColor = uiIndigo
+            item.normal.iconColor = tok.uiTextMuted
+            item.normal.titleTextAttributes = [.foregroundColor: tok.uiTextMuted]
+            item.selected.iconColor = selectedTabColor
+            item.selected.titleTextAttributes = [.foregroundColor: selectedTabColor]
+            item.normal.badgeBackgroundColor = tok.uiIndigo
+            item.selected.badgeBackgroundColor = tok.uiIndigo
         }
+        return (navAppearance, tabAppearance)
+    }
+
+    static func configureGlobalAppearance() {
+        let skin = currentSkin
+        let tok = tokens(for: skin)
+        let (navAppearance, tabAppearance) = buildBarAppearances(for: skin)
+
+        UINavigationBar.appearance().standardAppearance = navAppearance
+        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
+        UINavigationBar.appearance().compactAppearance = navAppearance
+        UINavigationBar.appearance().tintColor = tok.uiCyan
+
         UITabBar.appearance().standardAppearance = tabAppearance
         UITabBar.appearance().scrollEdgeAppearance = tabAppearance
+        UITabBar.appearance().tintColor = skin.isLight ? tok.uiIndigo : tok.uiCyan
         UITextView.appearance().backgroundColor = .clear
+    }
+
+    @MainActor
+    private static func refreshOpenWindowBars() {
+        let skin = currentSkin
+        let tok = tokens(for: skin)
+        let (navAppearance, tabAppearance) = buildBarAppearances(for: skin)
+        let tabTint = skin.isLight ? tok.uiIndigo : tok.uiCyan
+
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            for window in scene.windows {
+                window.overrideUserInterfaceStyle = skin.isLight ? .light : .dark
+                updateBarsRecursively(
+                    in: window,
+                    navAppearance: navAppearance,
+                    navTint: tok.uiCyan,
+                    tabAppearance: tabAppearance,
+                    tabTint: tabTint
+                )
+            }
+        }
+    }
+
+    @MainActor
+    private static func updateBarsRecursively(
+        in view: UIView,
+        navAppearance: UINavigationBarAppearance,
+        navTint: UIColor,
+        tabAppearance: UITabBarAppearance,
+        tabTint: UIColor
+    ) {
+        if let navBar = view as? UINavigationBar {
+            navBar.standardAppearance = navAppearance
+            navBar.scrollEdgeAppearance = navAppearance
+            navBar.compactAppearance = navAppearance
+            navBar.tintColor = navTint
+            navBar.setNeedsLayout()
+        } else if let tabBar = view as? UITabBar {
+            tabBar.standardAppearance = tabAppearance
+            tabBar.scrollEdgeAppearance = tabAppearance
+            tabBar.tintColor = tabTint
+            tabBar.setNeedsLayout()
+        }
+        for sub in view.subviews {
+            updateBarsRecursively(
+                in: sub,
+                navAppearance: navAppearance,
+                navTint: navTint,
+                tabAppearance: tabAppearance,
+                tabTint: tabTint
+            )
+        }
+    }
+}
+
+struct AgWorkspaceBackgroundView: View {
+    let skin: AgSkin
+
+    init(skin: AgSkin = AgPalette.currentSkin) {
+        self.skin = skin
+    }
+
+    var body: some View {
+        ZStack {
+            AgPalette.tokens(for: skin).bg
+
+            if skin.isGlass {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0x0A / 255.0, green: 0x18 / 255.0, blue: 0x36 / 255.0),
+                        Color(red: 0x0E / 255.0, green: 0x16 / 255.0, blue: 0x28 / 255.0),
+                        Color(red: 0x12 / 255.0, green: 0x20 / 255.0, blue: 0x3E / 255.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 1.0).opacity(0.32),
+                        Color.clear
+                    ],
+                    center: .topLeading,
+                    startRadius: 12,
+                    endRadius: 380
+                )
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0x38 / 255.0, green: 0x56 / 255.0, blue: 0xD6 / 255.0).opacity(0.28),
+                        Color.clear
+                    ],
+                    center: .bottomTrailing,
+                    startRadius: 20,
+                    endRadius: 420
+                )
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0x30 / 255.0, green: 0xD1 / 255.0, blue: 0x9F / 255.0).opacity(0.14),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.82, y: 0.22),
+                    startRadius: 10,
+                    endRadius: 280
+                )
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct AgGlassWorkspaceBackgroundModifier: ViewModifier {
+    let skin: AgSkin
+
+    func body(content: Content) -> some View {
+        ZStack {
+            AgWorkspaceBackgroundView(skin: skin)
+            content
+        }
+    }
+}
+
+extension View {
+    func agWorkspaceBackground(skin: AgSkin = AgPalette.currentSkin) -> some View {
+        background(AgWorkspaceBackgroundView(skin: skin))
     }
 }
 
