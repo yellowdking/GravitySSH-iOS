@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct TunnelEditorContext: Identifiable {
     let id = UUID()
@@ -10,6 +11,7 @@ struct TunnelsView: View {
     @EnvironmentObject private var app: AppCoordinator
     @EnvironmentObject private var tunnelsStore: TunnelsStore
     @EnvironmentObject private var hosts: HostsStore
+    @EnvironmentObject private var toast: ToastCenter
     @Environment(\.dismiss) private var dismiss
 
     var initialServerId: String? = nil
@@ -189,10 +191,28 @@ struct TunnelsView: View {
                     .disabled(isBusy)
                 }
 
-                Text(item.endpointSummary)
-                    .font(AgFont.mono(12.5))
-                    .foregroundColor(AgPalette.textSecondary)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(item.endpointSummary)
+                        .font(AgFont.mono(12.5))
+                        .foregroundColor(AgPalette.textSecondary)
+                        .lineLimit(1)
+
+                    let copyAddr = item.listenAddr.isEmpty
+                        ? (item.listenPort > 0 ? "\(item.bindHost.isEmpty ? "127.0.0.1" : item.bindHost):\(item.listenPort)" : "")
+                        : item.listenAddr
+                    if !copyAddr.isEmpty {
+                        Button {
+                            UIPasteboard.general.string = copyAddr
+                            toast.show("已复制")
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 12))
+                                .foregroundColor(AgPalette.cyan)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
 
                 if !item.serverName.isEmpty {
                     Text(item.serverName)
