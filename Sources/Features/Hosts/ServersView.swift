@@ -20,6 +20,7 @@ struct ServersView: View {
     @State private var editorContext: ServerEditorContext?
     @State private var deletingServer: ServerView?
     @State private var showBatchSheet = false
+    @State private var tunnelServerId: String?
 
     private var canLockVault: Bool {
         lock.lockState.hasPassword || lock.biometricUnlockEnabled
@@ -151,6 +152,15 @@ struct ServersView: View {
                 BatchExecSheet()
                     .injectStores(app)
             }
+            .sheet(
+                isPresented: Binding(
+                    get: { tunnelServerId != nil },
+                    set: { if !$0 { tunnelServerId = nil } }
+                )
+            ) {
+                TunnelsView(initialServerId: tunnelServerId, presentedAsSheet: true)
+                    .injectStores(app)
+            }
             .alert(
                 "删除主机",
                 isPresented: Binding(
@@ -218,6 +228,8 @@ struct ServersView: View {
                             onConnect: { connectToServer(server) },
                             onEdit: { openEditEditor(server) },
                             onDuplicate: { openDuplicateEditor(server) },
+                            onOpenTunnels: { tunnelServerId = server.id },
+                            onProbeLatency: { Task { await hosts.probeLatency(serverIds: [server.id]) } },
                             onDelete: { deletingServer = server }
                         )
                         .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
@@ -257,6 +269,16 @@ struct ServersView: View {
                                 connectToServer(server)
                             } label: {
                                 Label("连接", systemImage: "bolt.fill")
+                            }
+                            Button {
+                                tunnelServerId = server.id
+                            } label: {
+                                Label("隧道", systemImage: "point.3.connected.trianglepath.dotted")
+                            }
+                            Button {
+                                Task { await hosts.probeLatency(serverIds: [server.id]) }
+                            } label: {
+                                Label("测速", systemImage: "speedometer")
                             }
                             Button {
                                 openEditEditor(server)
@@ -354,6 +376,8 @@ private struct ServerCardRow: View {
     let onConnect: () -> Void
     let onEdit: () -> Void
     let onDuplicate: () -> Void
+    let onOpenTunnels: () -> Void
+    let onProbeLatency: () -> Void
     let onDelete: () -> Void
 
     private func latencyColor(_ ms: Int64) -> Color {
@@ -403,6 +427,8 @@ private struct ServerCardRow: View {
 
             Menu {
                 Button(action: onConnect) { Label("连接", systemImage: "bolt.fill") }
+                Button(action: onOpenTunnels) { Label("隧道", systemImage: "point.3.connected.trianglepath.dotted") }
+                Button(action: onProbeLatency) { Label("测速", systemImage: "speedometer") }
                 Button(action: onEdit) { Label("编辑", systemImage: "pencil") }
                 Button(action: onDuplicate) { Label("复制", systemImage: "doc.on.doc") }
                 Divider()
