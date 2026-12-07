@@ -6,6 +6,7 @@ struct GravityRootView: View {
     @EnvironmentObject private var app: AppCoordinator
     @EnvironmentObject private var lock: LockStore
     @EnvironmentObject private var terminal: TerminalStore
+    @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var toastCenter: ToastCenter
     @State private var keyboardVisible = false
@@ -18,19 +19,20 @@ struct GravityRootView: View {
     }
 
     var body: some View {
+        let activeSkin = settingsStore.activeSkin
         ZStack(alignment: .top) {
-            AgPalette.bg
-                .ignoresSafeArea()
+            AgWorkspaceBackgroundView(skin: activeSkin)
 
             Group {
                 if app.isInitializing {
-                    SplashLoadingView()
+                    SplashLoadingView(skin: activeSkin)
                 } else if lock.lockState.locked {
                     VaultLockView()
                 } else {
                     mainTabScaffold
                 }
             }
+            .id(activeSkin)
 
             if let toast = toastCenter.toast {
                 FloatingToastBanner(toast: toast) {
@@ -82,11 +84,13 @@ struct GravityRootView: View {
                 }
                 .tag(AppTab.settings)
         }
-        .tint(AgPalette.cyan)
+        .tint(settingsStore.activeSkin.isLight ? AgPalette.indigo : AgPalette.cyan)
     }
 }
 
 private struct SplashLoadingView: View {
+    let skin: AgSkin
+
     var body: some View {
         VStack(spacing: 16) {
             ProgressView()
@@ -97,7 +101,7 @@ private struct SplashLoadingView: View {
                 .foregroundColor(AgPalette.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AgPalette.bg.ignoresSafeArea())
+        .background(AgWorkspaceBackgroundView(skin: skin))
     }
 }
 
