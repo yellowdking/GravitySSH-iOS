@@ -10,29 +10,19 @@ final class TerminalEngineTests: XCTestCase {
         let parser = AnsiParser(buffer: buffer)
 
         // Feed "中文🚀!" one single byte at a time to verify split-chunk UTF-8 state machine
-        let sample = "中文🚀!"
-        for byte in sample.utf8 {
-            parser.feed(Data([byte]))
-        }
+        for byte in "中文🚀!".utf8 { parser.feed(Data([byte])) }
 
         let snap = buffer.snapshot()
         XCTAssertEqual(snap.cursorRow, 0)
-        // "中"(2) + "文"(2) + "🚀"(2) + "!"(1) = col 7
         XCTAssertEqual(snap.cursorCol, 7)
 
         let row0 = snap.lines[0]
         XCTAssertEqual(row0[0].displayString(), "中")
-        XCTAssertTrue(row0[0].isWide)
-        XCTAssertTrue(row0[1].isContinuation)
-
+        XCTAssertTrue(row0[0].isWide && row0[1].isContinuation)
         XCTAssertEqual(row0[2].displayString(), "文")
-        XCTAssertTrue(row0[2].isWide)
-        XCTAssertTrue(row0[3].isContinuation)
-
+        XCTAssertTrue(row0[2].isWide && row0[3].isContinuation)
         XCTAssertEqual(row0[4].displayString(), "🚀")
-        XCTAssertTrue(row0[4].isWide)
-        XCTAssertTrue(row0[5].isContinuation)
-
+        XCTAssertTrue(row0[4].isWide && row0[5].isContinuation)
         XCTAssertEqual(row0[6].displayString(), "!")
         XCTAssertFalse(row0[6].isWide)
     }
