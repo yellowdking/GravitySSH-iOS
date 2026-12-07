@@ -23,10 +23,13 @@ final class ToolsStore: ObservableObject {
     }
 
     func refresh() async {
+        let epoch = lock.loadEpoch
+        guard !lock.isLocked else { return }
         async let scTask: [CommandShortcut]? = try? core.callEmpty("listShortcuts")
         async let tplTask: [BuiltinTemplate]? = try? core.callEmpty("listOpsTemplates")
         async let histTask: [CommandRecord]? = try? core.call("listCommandHistory", HistoryListPayload(serverId: "", limit: 200))
         let (scs, tpls, hist) = await (scTask, tplTask, histTask)
+        guard !lock.isLocked, lock.loadEpoch == epoch else { return }
         if let scs { shortcuts = scs }
         if let tpls { templates = tpls }
         if let hist { history = hist }
@@ -39,7 +42,11 @@ final class ToolsStore: ObservableObject {
     func saveShortcut(_ sc: CommandShortcut) async -> Bool {
         do {
             let _: CommandShortcut = try await core.call("saveShortcut", sc)
-            shortcuts = (try? await core.callEmpty("listShortcuts")) ?? shortcuts
+            let epoch = lock.loadEpoch
+            if let list: [CommandShortcut] = try? await core.callEmpty("listShortcuts"),
+               !lock.isLocked, lock.loadEpoch == epoch {
+                shortcuts = list
+            }
             toast.show("已保存快捷命令")
             return true
         } catch {
@@ -56,14 +63,71 @@ final class ToolsStore: ObservableObject {
     }
 
     func runShortcut(_ sc: CommandShortcut, sessionId: String, execute: Bool) async {
-        if !execute, terminal.terminalControllers[sessionId] != nil {
-            terminal.fillTerminalInput(sessionId: sessionId, text: sc.command)
+        let targets = terminal.broadcastTargets(for: sessionId)
+        if !execute {
+            fillAcrossTargets(targets, text: sc.command)
             return
         }
         do {
-            let _: Bool = try await core.call("runShortcut", RunShortcutPayload(sessionId: sessionId, shortcutId: sc.id, execute: execute))
-            shortcuts = (try? await core.callEmpty("listShortcuts")) ?? shortcuts
-        } catch { toast.show(error.localizedDescription, isError: true) }
+            for targetSid in targets {
+                let _: Bool = try await core.call("runShortcut", RunShortcutPayload(sessionId: targetSid, shortcutId: sc.id, execute: true))
+            }
+            let epoch = lock.loadEpoch
+            if let list: [CommandShortcut] = try? await core.callEmpty("listShortcuts"),
+               !lock.isLocked, lock.loadEpoch == epoch {
+                shortcuts = list
+            }
+        } catch {
+            toast.show(error.localizedDescription, isError: true)
+        }
+    }
+
+    func fillAdHocCommand(_ command: String, sessionId: String) {
+        let targets = terminal.broadcastTargets(for: sessionId)
+        fillAcrossTargets(targets, text: command)
+    }
+
+    func runAdHocCommand(_ command: String, sessionId: String, execute: Bool = true) async {
+        let targets = terminal.broadcastTargets(for: sessionId)
+        if !execute {
+            fillAcrossTargets(targets, text: command)
+            return
+        }
+        var norm = command.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        while norm.last == "\n" { norm.removeLast() }
+        guard !norm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        if norm.contains("\n") {
+            do {
+                let rawId = "raw:\(norm)"
+                for targetSid in targets {
+                    let _: Bool = try await core.call(
+                        "runShortcut",
+                        RunShortcutPayload(sessionId: targetSid, shortcutId: rawId, execute: true)
+                    )
+                }
+                return
+            } catch {
+                toast.show(error.localizedDescription, isError: true)
+                return
+            }
+        }
+
+        // Single-line command: execute on primary session (which already broadcasts via serial FIFO writeQueue when broadcast is active).
+        terminal.executeTerminalCommand(sessionId: sessionId, command: norm)
+    }
+
+    private func fillAcrossTargets(_ targets: [String], text: String) {
+        guard !targets.isEmpty else { return }
+        // Note: TerminalSessionController.fillInput dispatches via userInputHandler (broadcastBox) when broadcast is active,
+        // so calling fillTerminalInput on the active session once would already broadcast if bracketed paste doesn't prompt;
+        // when multiple sessions are targeted and no PasteGuard prompt is triggered, broadcastBox sends to all targets.
+        let primary = targets[0]
+        if terminal.terminalControllers[primary] != nil {
+            terminal.fillTerminalInput(sessionId: primary, text: text)
+        } else if let data = text.data(using: .utf8) {
+            terminal.sendTerminalBytes(sessionId: primary, data: data)
+        }
     }
 
     func saveTemplate(_ tpl: BuiltinTemplate) async -> Bool {
