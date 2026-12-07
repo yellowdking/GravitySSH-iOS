@@ -45,6 +45,12 @@ extension TerminalStore {
                 terminalControllers.removeValue(forKey: sessionId)
                 sessionMetrics.removeValue(forKey: sessionId)
                 sessionCwds.removeValue(forKey: sessionId)
+                composePromptsBySession.removeValue(forKey: sessionId)
+                composeProgressBySession.removeValue(forKey: sessionId)
+                setipPromptsBySession.removeValue(forKey: sessionId)
+                dismissedSetipSessions.remove(sessionId)
+                pushingSetipSessions.remove(sessionId)
+                dismissedComposeDirs = dismissedComposeDirs.filter { !$0.hasPrefix("\(sessionId)|") }
                 sessions.removeAll { $0.sessionId == sessionId }
             }
             controllerRegistry.set(ctrl, for: newSid)
