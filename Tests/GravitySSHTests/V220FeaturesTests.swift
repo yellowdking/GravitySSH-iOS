@@ -17,7 +17,7 @@ final class V220FeaturesTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-v220-\(tag)",
-            appVersion: "2.2.1",
+            appVersion: "2.2.2",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator()
