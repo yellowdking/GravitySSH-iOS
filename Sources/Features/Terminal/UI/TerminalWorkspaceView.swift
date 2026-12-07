@@ -162,9 +162,19 @@ private struct ActiveTerminalSessionContainer: View {
     @Binding var canvasSize: CGSize
 
     private var shouldShowAutocomplete: Bool {
-        settingsStore.settings.autocompleteEnabled && !ctrl.alternateScreen
+        settingsStore.settings.autocompleteEnabled && !ctrl.isTuiSuppressed && !ctrl.awaitingSecret
             && ctrl.scrollOffset == 0 && ctrl.selection == nil && !ctrl.currentInputLine.isEmpty
             && dismissedInputLine != ctrl.currentInputLine && !terminal.completions.isEmpty
+    }
+
+    @discardableResult
+    private func acceptCompletionIfVisible(_ item: CompletionItem? = nil) -> Bool {
+        guard shouldShowAutocomplete, let target = item ?? terminal.completions.first else { return false }
+        dismissedInputLine = (target.insertText.hasSuffix("/") || target.insertText.hasSuffix(" ")) ? nil : target.insertText
+        ctrl.cancelActiveImeComposition()
+        terminal.clearCompletions()
+        terminal.applyCompletion(target, sessionId: session.sessionId)
+        return true
     }
 
     private var activeTunnelCount: Int {
@@ -208,7 +218,11 @@ private struct ActiveTerminalSessionContainer: View {
                 onToggleMoreKeys: { withAnimation(.easeInOut(duration: 0.16)) { showMoreKeys.toggle() } },
                 onToggleCtrl: { ctrl.toggleCtrl() },
                 onToggleAlt: { ctrl.toggleAlt() },
-                onSendKey: { key in ctrl.selection = nil; ctrl.sendKey(key) },
+                onSendKey: { key in
+                    ctrl.selection = nil
+                    if key == .tab && acceptCompletionIfVisible() { return }
+                    ctrl.sendKey(key)
+                },
                 onSendRawSequence: { seq in ctrl.selection = nil; ctrl.sendRawString(seq) },
                 onSendText: { text in ctrl.selection = nil; ctrl.sendText(text) }
             )
@@ -278,7 +292,8 @@ private struct ActiveTerminalSessionContainer: View {
                     onCanvasMetrics: { cw, ch, sz in cellWidth = cw; cellHeight = ch; canvasSize = sz },
                     onCopySelection: copyActiveSelection,
                     onRequestPaste: performClipboardPaste,
-                    onToggleSearch: { showSearch.toggle(); if !showSearch { ctrl.updateSearchQuery("") } }
+                    onToggleSearch: { showSearch.toggle(); if !showSearch { ctrl.updateSearchQuery("") } },
+                    onAcceptTopCompletion: { acceptCompletionIfVisible() }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -301,9 +316,7 @@ private struct ActiveTerminalSessionContainer: View {
                         padX: TerminalCanvasUIView.padX,
                         padY: TerminalCanvasUIView.padY,
                         onSelect: { item in
-                            dismissedInputLine = (item.insertText.hasSuffix("/") || item.insertText.hasSuffix(" ")) ? nil : item.insertText
-                            ctrl.applyCompletion(item)
-                            terminal.clearCompletions()
+                            _ = acceptCompletionIfVisible(item)
                         },
                         onDismiss: { dismissedInputLine = ctrl.currentInputLine }
                     )
@@ -357,7 +370,11 @@ private struct ActiveTerminalSessionContainer: View {
 
             ExtraKeysBarView(
                 onSendArrow: { sendExtraArrow($0) },
-                onSendKey: { key in ctrl.selection = nil; ctrl.sendKey(key) },
+                onSendKey: { key in
+                    ctrl.selection = nil
+                    if key == .tab && acceptCompletionIfVisible() { return }
+                    ctrl.sendKey(key)
+                },
                 onSendText: { text in ctrl.selection = nil; ctrl.sendText(text) }
             )
         }
