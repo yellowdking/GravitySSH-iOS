@@ -91,7 +91,7 @@ jobs:
         run: |
           set -o pipefail
           if ! bash scripts/build_xcframework.sh 2>&1 | tee "$RUNNER_TEMP/xcfw.log"; then
-            python3 -c 'import os,pathlib; lines=[l.strip() for l in pathlib.Path(os.environ["RUNNER_TEMP"]+"/xcfw.log").read_text(errors="replace").splitlines() if l.strip()][-40:]; [print(f"::error title=XCFW_{i}::" + " || ".join(lines[i:i+7])[:3500]) for i in range(0,len(lines),7)]'
+            python3 -c 'import os,pathlib; lines=[l.strip() for l in pathlib.Path(os.environ["RUNNER_TEMP"]+"/xcfw.log").read_text(errors="replace").splitlines() if l.strip()][-40:]; [print(f"::error title=XCFW_{i}::" + " || '.join(lines[i:i+7])[:3500]) for i in range(0,len(lines),7)]'
             exit 1
           fi
 
@@ -405,7 +405,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           CURRENT_TAG: ${{ needs.build.outputs.tag }}
-          LEGACY_TAG_REGEX: '^(v1\.|v2\.0\.|v2\.1\.|v2\.2\.0($|-))'
+          LEGACY_TAG_REGEX: '^(v1\.|v2\.0\.|v2\.1\.|v2\.2\.[01]($|-))'
         run: |
           python3 - <<'PY'
           import json
