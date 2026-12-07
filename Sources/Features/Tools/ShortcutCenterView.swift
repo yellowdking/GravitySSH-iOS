@@ -13,12 +13,15 @@ struct PendingRunRequest: Identifiable {
 }
 
 struct ShortcutCenterView: View {
+    @EnvironmentObject private var app: AppCoordinator
     @EnvironmentObject private var tools: ToolsStore
     @EnvironmentObject private var terminal: TerminalStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var toast: ToastCenter
     @State private var selectedTab: ShortcutCenterTab = .shortcuts
     @State private var searchText = ""
+    @State private var showTunnelsSheet = false
+    @State private var showBatchSheet = false
 
     @State private var editingShortcut: CommandShortcut?
     @State private var showShortcutEditor = false
@@ -70,6 +73,11 @@ struct ShortcutCenterView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button("隧道") { showTunnelsSheet = true }
+                    .foregroundColor(AgPalette.cyan)
+                Button("批量") { showBatchSheet = true }
+                    .foregroundColor(AgPalette.indigoLight)
+
                 switch selectedTab {
                 case .shortcuts:
                     Button("新建") {
@@ -95,6 +103,14 @@ struct ShortcutCenterView: View {
             }
         }
         .task { await tools.refreshHistory() }
+        .sheet(isPresented: $showTunnelsSheet) {
+            TunnelsView(presentedAsSheet: true)
+                .injectStores(app)
+        }
+        .sheet(isPresented: $showBatchSheet) {
+            BatchExecSheet()
+                .injectStores(app)
+        }
         .sheet(isPresented: $showShortcutEditor) {
             ShortcutEditorSheet(initial: editingShortcut ?? CommandShortcut()) { await tools.saveShortcut($0) }
         }
