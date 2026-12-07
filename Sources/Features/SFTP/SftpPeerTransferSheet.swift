@@ -16,8 +16,22 @@ struct SftpPeerTransferSheet: View {
     @State private var errorMessage: String?
 
     private var candidateServers: [ServerView] {
-        let others = hosts.servers.filter { $0.id != srcSession.serverId }
-        return others.isEmpty ? hosts.servers : others
+        hosts.servers.filter { $0.id != srcSession.serverId }
+    }
+
+    static func defaultDestinationDir(
+        for server: ServerView?,
+        srcSessionId: String,
+        sessions: [SessionInfo],
+        sessionCwds: [String: String]
+    ) -> String {
+        guard let server else { return "/tmp" }
+        if let activeSess = sessions.first(where: { $0.serverId == server.id && $0.isConnected && $0.sessionId != srcSessionId }) {
+            let liveCwd = (sessionCwds[activeSess.sessionId] ?? activeSess.currentDir).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !liveCwd.isEmpty { return liveCwd }
+        }
+        let configured = server.defaultRemotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return configured.isEmpty ? "/tmp" : configured
     }
 
     var body: some View {
@@ -42,6 +56,12 @@ struct SftpPeerTransferSheet: View {
                                             selected: selectedServerId == srv.id
                                         ) {
                                             selectedServerId = srv.id
+                                            dstDir = Self.defaultDestinationDir(
+                                                for: srv,
+                                                srcSessionId: srcSession.sessionId,
+                                                sessions: terminal.sessions,
+                                                sessionCwds: terminal.sessionCwds
+                                            )
                                             errorMessage = nil
                                         }
                                     }
@@ -62,10 +82,20 @@ struct SftpPeerTransferSheet: View {
                         AgBanner(text: errorMessage, color: AgPalette.red)
                     }
 
-                    AgPrimaryButton(title: "传输", icon: "arrow.left.arrow.right", isLoading: isTransferring) {
-                        submit()
+                    if isTransferring {
+                        HStack(spacing: 10) {
+                            AgPrimaryButton(title: "传输", icon: "arrow.left.arrow.right", isLoading: true) {}
+                                .disabled(true)
+                            AgSecondaryButton(title: "取消传输", tint: AgPalette.red) {
+                                Task { await sftp.cancelTransfer(sessionId: srcSession.sessionId) }
+                            }
+                        }
+                    } else {
+                        AgPrimaryButton(title: "传输", icon: "arrow.left.arrow.right", isLoading: false) {
+                            submit()
+                        }
+                        .disabled(candidateServers.isEmpty)
                     }
-                    .disabled(candidateServers.isEmpty)
                 }
                 .padding(16)
             }
@@ -75,17 +105,30 @@ struct SftpPeerTransferSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("取消") { dismiss() }
-                        .foregroundColor(AgPalette.textSecondary)
-                        .disabled(isTransferring)
+                    if isTransferring {
+                        Button("取消传输") {
+                            Task { await sftp.cancelTransfer(sessionId: srcSession.sessionId) }
+                        }
+                        .foregroundColor(AgPalette.red)
+                    } else {
+                        Button("取消") { dismiss() }
+                            .foregroundColor(AgPalette.textSecondary)
+                    }
                 }
             }
             .onAppear {
                 if selectedServerId.isEmpty, let first = candidateServers.first {
                     selectedServerId = first.id
+                    dstDir = Self.defaultDestinationDir(
+                        for: first,
+                        srcSessionId: srcSession.sessionId,
+                        sessions: terminal.sessions,
+                        sessionCwds: terminal.sessionCwds
+                    )
                 }
             }
         }
+        .interactiveDismissDisabled(isTransferring)
         .presentationDetents([.height(330), .medium])
     }
 
