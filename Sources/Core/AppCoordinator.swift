@@ -28,6 +28,7 @@ final class AppCoordinator: ObservableObject {
     nonisolated let bgGuard: BackgroundSessionGuard
 
     private var hasBootstrapped = false
+    @Published private(set) var pendingNetworkHandoff = false
     private var cancellables = Set<AnyCancellable>()
 
     init(
@@ -55,7 +56,7 @@ final class AppCoordinator: ObservableObject {
         self.sftp = SftpStore(core: core, lock: lock)
         self.tools = ToolsStore(core: core, lock: lock, toast: toast, terminal: terminal)
         self.sync = SyncStore(core: core, lock: lock, toast: toast)
-        self.diagnostics = DiagnosticsStore(core: core, toast: toast)
+        self.diagnostics = DiagnosticsStore(core: core, lock: lock, toast: toast)
         self.tunnels = TunnelsStore(core: core, lock: lock, toast: toast)
         self.ops = OpsStore(core: core, lock: lock, toast: toast)
         self.batch = BatchStore(core: core, lock: lock, toast: toast)
@@ -65,15 +66,34 @@ final class AppCoordinator: ObservableObject {
 
     private func wireStores() {
         settings.onSettingsChanged = { [weak self] cfg in self?.terminal.applyKeywordHighlight(cfg.keywordHighlightEnabled) }
+        terminal.onSessionsChanged = { [weak self] activeIds in self?.ops.pruneClosedSessions(activeSessionIds: activeIds) }
+        hosts.onServerDeleted = { [weak self] in
+            guard let self else { return }
+            await self.tunnels.refresh()
+            await self.snapshots.refresh()
+        }
         lock.onUnlocked = { [weak self] in
             guard let self else { return }
             await self.refreshAll()
+            if self.pendingNetworkHandoff && self.router.isSceneActive && !self.lock.isLocked {
+                self.pendingNetworkHandoff = false
+                let _: Bool? = try? await self.core.callEmpty("restartWatchSyncInbox")
+                await self.sync.refreshSyncInboxQuietly()
+            }
         }
         lock.onLockedCleanup = { [weak self] in self?.resetAllStores() }
         sync.onDataImported = { [weak self] in await self?.refreshAll() }
         snapshots.onSnapshotRestored = { [weak self] in await self?.refreshAll() }
-        // Forward child changes so views observing the coordinator refresh too.
-        lock.$lockState.dropFirst().sink { [weak self] _ in self?.terminal.syncIdleTimerState() }.store(in: &cancellables)
+        // Inspect emitted newState directly (or after didSet on main queue) because @Published emits during willSet.
+        lock.$lockState
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] newState in
+                guard let self else { return }
+                let active = !newState.locked && self.router.selectedTab == .terminal && (self.terminal.activeSession?.isConnected == true)
+                self.bgGuard.updateIdleTimer(activeTerminalVisible: active)
+            }
+            .store(in: &cancellables)
     }
 
     func resetAllStores() {
@@ -173,7 +193,15 @@ final class AppCoordinator: ObservableObject {
     }
 
     func handleNetworkHandoff() async {
-        guard router.isSceneActive, !lock.isLocked else { return }
+        guard router.isSceneActive else {
+            pendingNetworkHandoff = true
+            return
+        }
+        guard !lock.isLocked else {
+            pendingNetworkHandoff = true
+            return
+        }
+        pendingNetworkHandoff = false
         let _: Bool? = try? await core.callEmpty("restartWatchSyncInbox")
         await sync.refreshSyncInboxQuietly()
     }
@@ -185,11 +213,14 @@ final class AppCoordinator: ObservableObject {
         case "session:status":
             if let session = env.session { terminal.handleSessionStatus(session) }
         case "session:cwd":
-            if let sid = env.sessionId, let path = env.path, !sid.isEmpty, !path.isEmpty {
-                terminal.handleRemoteCwdChange(sessionId: sid, path: path)
+            let resolvedPath = (env.cwd?.isEmpty == false ? env.cwd : env.path) ?? ""
+            if let sid = env.sessionId, !sid.isEmpty, !resolvedPath.isEmpty {
+                terminal.handleCoreSessionCwdEvent(sessionId: sid, path: resolvedPath)
             }
         case "sftp:progress":
             if let prog = env.progress { sftp.handleProgress(prog) }
+        case "sftp:peer-done":
+            sftp.handlePeerDone(sessionId: env.sessionId ?? "", dstDir: env.path ?? "")
         case "sync:inbox":
             if let items = env.items { sync.handleInbox(items) }
         case "sync:flow":
@@ -239,7 +270,15 @@ final class AppCoordinator: ObservableObject {
             let activeTerm = !lock.isLocked && router.selectedTab == .terminal && (terminal.activeSession?.isConnected == true)
             bgGuard.handleWillEnterForeground(activeTerminalVisible: activeTerm)
             if !willLock && !lock.isLocked {
-                Task { @MainActor [weak self] in await self?.sync.refreshSyncInboxQuietly() }
+                let shouldReplayHandoff = pendingNetworkHandoff
+                if shouldReplayHandoff { pendingNetworkHandoff = false }
+                Task { @MainActor [weak self] in
+                    guard let self, !self.lock.isLocked else { return }
+                    if shouldReplayHandoff {
+                        let _: Bool? = try? await self.core.callEmpty("restartWatchSyncInbox")
+                    }
+                    await self.sync.refreshSyncInboxQuietly()
+                }
             }
         @unknown default:
             break
