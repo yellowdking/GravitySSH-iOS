@@ -20,7 +20,7 @@ final class SecurityAndModelsTests: XCTestCase {
         let deviceKeyHex = String(repeating: "a5", count: 32)
         let initState = try await GravityCoreBridge.shared.initialize(
             dataDir: dataDir.path, tempDir: tempDir.path,
-            deviceName: "XCTest-iPhone", appVersion: "2.2.1", deviceKeyHex: deviceKeyHex
+            deviceName: "XCTest-iPhone", appVersion: "2.2.2", deviceKeyHex: deviceKeyHex
         )
         XCTAssertFalse(initState.locked)
         XCTAssertFalse(initState.hasPassword)
@@ -333,7 +333,7 @@ final class SecurityAndModelsTests: XCTestCase {
         addTeardownBlock { try? fm.removeItem(at: rootDir) }
         let state = try await GravityCoreBridge.shared.initialize(
             dataDir: dataDir.path, tempDir: tempDir.path,
-            deviceName: "XCTest-\(tag)", appVersion: "2.2.1",
+            deviceName: "XCTest-\(tag)", appVersion: "2.2.2",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator()
