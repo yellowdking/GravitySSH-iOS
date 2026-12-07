@@ -7,6 +7,7 @@ final class GravityCoreStubState {
         let servers: [ServerView]
         let keys: [SSHKeyMeta]
         let shortcuts: [CommandShortcut]
+        let templates: [BuiltinTemplate]
         let tunnels: [TunnelView]
     }
 
@@ -49,10 +50,12 @@ final class GravityCoreStubState {
             sizeBytes: Int64(256 + servers.count * 128 + keys.count * 256),
             serverCount: servers.count,
             keyCount: keys.count,
-            shortcutCount: shortcuts.count
+            shortcutCount: shortcuts.count,
+            templateCount: templates.count,
+            tunnelCount: tunnels.count
         )
         snapshots.insert(
-            SnapshotBackup(info: info, servers: servers, keys: keys, shortcuts: shortcuts, tunnels: tunnels),
+            SnapshotBackup(info: info, servers: servers, keys: keys, shortcuts: shortcuts, templates: templates, tunnels: tunnels),
             at: 0
         )
         if snapshots.count > 10 { snapshots = Array(snapshots.prefix(10)) }
@@ -162,12 +165,26 @@ extension GravityCoreBridge {
             return try ok(ids.map { KeyDeployResult(serverId: $0, serverName: $0, ok: false, message: "服务器配置不存在") })
         case "listShortcuts":
             return try ok(stub.shortcuts)
+        case "runShortcut":
+            struct RunReq: Decodable { let sessionId: String; let shortcutId: String; let execute: Bool }
+            let req = try JSONDecoder().decode(RunReq.self, from: pData)
+            if !req.shortcutId.hasPrefix("raw:") && !stub.shortcuts.contains(where: { $0.id == req.shortcutId }) {
+                return fail("快捷命令不存在")
+            }
+            return try ok(true)
         case "listOpsTemplates":
             return try ok(stub.templates)
         case "getSSHCacheInfo":
             return try ok(SSHCacheInfo())
         case "getSyncOverview":
-            return try ok(SyncOverview(localDeviceLabel: "iPhone"))
+            return try ok(SyncOverview(
+                localDeviceLabel: "iPhone",
+                serverCount: stub.servers.count,
+                keyCount: stub.keys.count,
+                shortcutCount: stub.shortcuts.count,
+                templateCount: stub.templates.count,
+                tunnelCount: stub.tunnels.count
+            ))
         case "getDiagnostics":
             let errs = stub.diagnostics.filter { $0.isError }.count
             return try ok(DiagnosticSummary(totalRecorded: stub.diagnostics.count, errorCount: errs, entries: stub.diagnostics))
@@ -228,8 +245,9 @@ extension GravityCoreBridge {
         case "saveTunnel":
             let rule = try JSONDecoder().decode(TunnelRule.self, from: pData)
             if rule.serverId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return fail("请选择主机") }
-            if !(1...65535).contains(rule.listenPort) { return fail("监听端口无效") }
             let mode = rule.mode.lowercased()
+            let minListenPort = (mode == "remote") ? 1 : 0
+            if !(minListenPort...65535).contains(rule.listenPort) { return fail("监听端口无效") }
             if mode != "dynamic" && !(1...65535).contains(rule.targetPort) { return fail("目标端口无效") }
             let id = rule.id.isEmpty ? UUID().uuidString : rule.id
             let bind = rule.bindHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "127.0.0.1" : rule.bindHost
@@ -292,6 +310,8 @@ extension GravityCoreBridge {
             let req = try JSONDecoder().decode(SFTPPeerTransferRequest.self, from: pData)
             if req.srcPaths.isEmpty { return fail("请选择文件") }
             return try okVal(SFTPPeerTransferResult(filesTransferred: req.srcPaths.count, bytesTransferred: 0, dstDir: req.dstDir))
+        case "sftpCancelTransfer":
+            return try okVal(false)
         case "listVaultSnapshots":
             return try okVal(stub.snapshots.map(\.info))
         case "createVaultSnapshot":
@@ -304,6 +324,7 @@ extension GravityCoreBridge {
             stub.servers = target.servers
             stub.keys = target.keys
             stub.shortcuts = target.shortcuts
+            stub.templates = target.templates
             stub.tunnels = target.tunnels.map { var cp = $0; cp.status = "stopped"; return cp }
             return try okVal(target.info)
         case "deleteVaultSnapshot":
