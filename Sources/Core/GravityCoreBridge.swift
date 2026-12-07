@@ -36,6 +36,7 @@ struct CoreEventEnvelope: Decodable, Sendable {
     let sessionId: String?
     let dataB64: String?
     let path: String?
+    let cwd: String?
     let session: SessionInfo?
     let progress: TransferProgress?
     let items: [SyncInboxItem]?
@@ -156,6 +157,24 @@ final class GravityCoreBridge: @unchecked Sendable {
                     guard let base = rawBuf.baseAddress else { return }
                     let charPtr = UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: CChar.self))
                     _ = GravityCoreWriteInput(sidPtr, charPtr, byteLen)
+                }
+            }
+            #endif
+        }
+    }
+
+    func writeBroadcastInput(sessionIds: [String], data: Data) {
+        guard !sessionIds.isEmpty, !data.isEmpty else { return }
+        writeQueue.async {
+            #if canImport(GravityCore)
+            let byteLen = Int32(clamping: data.count)
+            data.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                let charPtr = UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: CChar.self))
+                for sid in sessionIds where !sid.isEmpty {
+                    Self.withCStringPointer(sid) { sidPtr in
+                        _ = GravityCoreWriteInput(sidPtr, charPtr, byteLen)
+                    }
                 }
             }
             #endif
