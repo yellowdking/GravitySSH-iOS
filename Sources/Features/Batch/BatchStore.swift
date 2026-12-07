@@ -26,6 +26,10 @@ final class BatchStore: ObservableObject {
         isExecuting = false
     }
 
+    func clearResults() {
+        results.removeAll()
+    }
+
     @discardableResult
     func execute(serverIds: [String], group: String = "", command: String, timeoutSec: Int = 30) async -> Bool {
         guard !isExecuting else { return false }
