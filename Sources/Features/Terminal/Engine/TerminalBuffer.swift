@@ -354,16 +354,56 @@ final class TerminalBuffer: @unchecked Sendable {
 
     func currentPromptContext() -> String {
         synchronizedBuffer {
-            guard !isAltScreen, rows > 0, !mainGrid.isEmpty else { return "" }
-            let r = max(0, min(mainGrid.count - 1, cursorRow))
-            let curLine = rowToTrimmedString(mainGrid[r])
-            if curLine.isEmpty { return r > 0 ? rowToTrimmedString(mainGrid[r - 1]) : "" }
+            let grid = _isAltScreen ? altGrid : mainGrid
+            guard rows > 0, !grid.isEmpty else { return "" }
+            let r = max(0, min(grid.count - 1, cursorRow))
+            let cLimit = max(0, min(grid[r].count, cursorCol))
+            let curPrefix = rowSliceToTrimmedString(grid[r], endCol: cLimit)
+            let curLine = curPrefix.isEmpty ? rowToTrimmedString(grid[r]) : curPrefix
+            if curLine.isEmpty { return r > 0 ? rowToTrimmedString(grid[r - 1]) : "" }
             if let lastCh = curLine.last, r > 0, (lastCh == ":" || lastCh == "：" || lastCh == "?" || lastCh == "？") {
-                let prev = rowToTrimmedString(mainGrid[r - 1])
+                let prev = rowToTrimmedString(grid[r - 1])
                 if !prev.isEmpty { return "\(prev) \(curLine)" }
             }
             return curLine
         }
+    }
+
+    func activeCursorRowInspection() -> (prefixBeforeCursor: String, trailingBlank: Bool, cursorRow: Int, cursorCol: Int) {
+        synchronizedBuffer {
+            let grid = _isAltScreen ? altGrid : mainGrid
+            guard rows > 0, !grid.isEmpty else { return ("", true, cursorRow, cursorCol) }
+            let r = max(0, min(grid.count - 1, cursorRow))
+            let row = grid[r]
+            let col = max(0, min(row.count, cursorCol))
+            var prefix = ""
+            prefix.reserveCapacity(col)
+            for c in 0..<col {
+                row[c].appendTo(&prefix)
+            }
+            var trailingBlank = true
+            if col < row.count {
+                for c in col..<row.count {
+                    let cell = row[c]
+                    if cell.isContinuation { continue }
+                    if !cell.isBlank {
+                        trailingBlank = false
+                        break
+                    }
+                }
+            }
+            return (prefix, trailingBlank, r, cursorCol)
+        }
+    }
+
+    private func rowSliceToTrimmedString(_ row: [TerminalCell], endCol: Int) -> String {
+        let limit = max(0, min(row.count, endCol))
+        guard limit > 0 else { return "" }
+        var out = ""
+        out.reserveCapacity(limit)
+        for c in 0..<limit { row[c].appendTo(&out) }
+        while out.last == " " { out.removeLast() }
+        return out
     }
 
     private func rowToTrimmedString(_ row: [TerminalCell]) -> String {
