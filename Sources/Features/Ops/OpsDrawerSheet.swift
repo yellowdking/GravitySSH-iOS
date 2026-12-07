@@ -22,6 +22,7 @@ struct OpsDrawerSheet: View {
     let session: SessionInfo
 
     @State private var selectedTab: OpsTab = .ports
+    @State private var searchText: String = ""
     @State private var killingProcess: ProcessItem?
     @State private var logsItem: ContainerLogsItem?
     @State private var loadingLogsId: String?
@@ -34,13 +35,78 @@ struct OpsDrawerSheet: View {
         ops.isLoading(session.sessionId)
     }
 
+    private var query: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private var filteredPorts: [ListeningPortItem] {
+        guard !query.isEmpty else { return snap.ports }
+        return snap.ports.filter { p in
+            p.proto.lowercased().contains(query)
+                || p.localAddr.lowercased().contains(query)
+                || String(p.port).contains(query)
+                || String(p.pid).contains(query)
+                || p.process.lowercased().contains(query)
+        }
+    }
+
+    private var filteredProcesses: [ProcessItem] {
+        guard !query.isEmpty else { return snap.processes }
+        return snap.processes.filter { p in
+            String(p.pid).contains(query)
+                || p.user.lowercased().contains(query)
+                || p.command.lowercased().contains(query)
+        }
+    }
+
+    private var filteredContainers: [DockerContainerItem] {
+        guard !query.isEmpty else { return snap.containers }
+        return snap.containers.filter { c in
+            c.name.lowercased().contains(query)
+                || c.image.lowercased().contains(query)
+                || c.ports.lowercased().contains(query)
+                || c.id.lowercased().contains(query)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                AgSegmentedPicker(
-                    selection: $selectedTab,
-                    options: [(.ports, "端口"), (.processes, "进程"), (.containers, "容器")]
-                )
+                VStack(spacing: 8) {
+                    AgSegmentedPicker(
+                        selection: $selectedTab,
+                        options: [
+                            (.ports, "端口 \(snap.ports.count)"),
+                            (.processes, "进程 \(snap.processes.count)"),
+                            (.containers, "容器 \(snap.containers.count)")
+                        ]
+                    )
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13))
+                            .foregroundColor(AgPalette.textMuted)
+                        TextField("搜索", text: $searchText)
+                            .font(.system(size: 13.5))
+                            .foregroundColor(AgPalette.textPrimary)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 13.5))
+                                    .foregroundColor(AgPalette.textMuted)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(AgPalette.bg))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(AgPalette.border, lineWidth: 1))
+                }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(AgPalette.surface)
@@ -121,29 +187,29 @@ struct OpsDrawerSheet: View {
         case .ports:
             if isLoading && snap.ports.isEmpty {
                 loadingPlaceholder
-            } else if snap.ports.isEmpty {
-                AgEmptyState(icon: "network", title: "暂无端口")
+            } else if filteredPorts.isEmpty {
+                AgEmptyState(icon: "network", title: snap.ports.isEmpty ? "暂无端口" : "无匹配项")
             } else {
-                scrollCards(items: snap.ports, row: portRow)
+                scrollCards(items: filteredPorts, row: portRow)
             }
         case .processes:
             if isLoading && snap.processes.isEmpty {
                 loadingPlaceholder
-            } else if snap.processes.isEmpty {
-                AgEmptyState(icon: "cpu", title: "暂无进程")
+            } else if filteredProcesses.isEmpty {
+                AgEmptyState(icon: "cpu", title: snap.processes.isEmpty ? "暂无进程" : "无匹配项")
             } else {
-                scrollCards(items: snap.processes, row: processRow)
+                scrollCards(items: filteredProcesses, row: processRow)
             }
         case .containers:
             if isLoading && snap.containers.isEmpty {
                 loadingPlaceholder
-            } else if snap.containers.isEmpty {
+            } else if filteredContainers.isEmpty {
                 AgEmptyState(
                     icon: "shippingbox",
-                    title: snap.dockerAvailable ? "暂无容器" : "未检测到容器"
+                    title: snap.containers.isEmpty ? (snap.dockerAvailable ? "暂无容器" : "未检测到容器") : "无匹配项"
                 )
             } else {
-                scrollCards(items: snap.containers, row: containerRow)
+                scrollCards(items: filteredContainers, row: containerRow)
             }
         }
     }
@@ -206,11 +272,19 @@ struct OpsDrawerSheet: View {
                     AgBadge(text: String(format: "MEM %.1f%%", proc.memPercent), color: AgPalette.violet)
                     Spacer(minLength: 4)
                     if proc.pid > 1 {
-                        Button("结束") {
-                            killingProcess = proc
+                        HStack(spacing: 10) {
+                            Button("结束") {
+                                killingProcess = proc
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(AgPalette.amber)
+
+                            Button("强制结束") {
+                                Task { await ops.killProcess(sessionId: session.sessionId, pid: proc.pid, force: true) }
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(AgPalette.red)
                         }
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(AgPalette.red)
                     }
                 }
                 Text(proc.command)
