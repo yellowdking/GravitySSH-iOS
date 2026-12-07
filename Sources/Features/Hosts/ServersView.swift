@@ -50,8 +50,7 @@ struct ServersView: View {
     var body: some View {
         NavigationStack {
             ZStack(alignment: .bottomTrailing) {
-                AgPalette.bg
-                    .ignoresSafeArea()
+                AgWorkspaceBackgroundView(skin: settingsStore.activeSkin)
 
                 VStack(spacing: 0) {
                     searchBar
