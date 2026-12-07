@@ -22,12 +22,14 @@ extension TerminalStore {
             let coreBridge = self.core
             let bcast = self.broadcastBox
             let newSid = info.sessionId
-            let ctrl = existingController ?? makeTerminalController(sessionId: newSid, cols: cols, rows: rows)
+            let tmuxAuto = hosts.servers.first(where: { $0.id == oldSession.serverId })?.tmuxAutoAttach ?? false
+            let ctrl = existingController ?? makeTerminalController(sessionId: newSid, cols: cols, rows: rows, tmuxAutoAttach: tmuxAuto)
             if existingController != nil {
                 ctrl.resetForReconnect(notice: "\r\n--- 已重新连接 ---\r\n")
             }
             ctrl.rebindSession(
                 newSessionId: newSid,
+                tmuxAutoAttach: tmuxAuto,
                 onSendData: { data in coreBridge.writeInput(sessionId: newSid, data: data) },
                 onCwdDetected: { [weak self] path in
                     Task { @MainActor [weak self] in self?.handleOsc7CwdDetected(sessionId: newSid, path: path) }
