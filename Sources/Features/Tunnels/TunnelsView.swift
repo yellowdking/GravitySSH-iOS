@@ -103,7 +103,7 @@ struct TunnelsView: View {
                 }
             }
         }
-        .background(AgPalette.bg.ignoresSafeArea())
+        .background(AgWorkspaceBackgroundView())
         .navigationTitle("隧道")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
