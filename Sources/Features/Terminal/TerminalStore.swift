@@ -36,18 +36,14 @@ final class BroadcastRoutingBox: @unchecked Sendable {
         lock.lock()
         let isBcast = enabled && connectedIds.count >= 2 && connectedIds.contains(fromSessionId)
         let targets = connectedIds
-        if isBcast, let text = String(data: data, encoding: .utf8) {
+        if isBcast {
+            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
             _lastBroadcast = TerminalBroadcastPayload(sessionIds: targets, data: text)
         }
         lock.unlock()
 
         if isBcast {
-            if let text = String(data: data, encoding: .utf8) {
-                let payload = TerminalBroadcastPayload(sessionIds: targets, data: text)
-                Task { let _: Int? = try? await core.call("broadcastTerminalInput", payload) }
-            } else {
-                for sid in targets { core.writeInput(sessionId: sid, data: data) }
-            }
+            core.writeBroadcastInput(sessionIds: targets, data: data)
         } else {
             core.writeInput(sessionId: fromSessionId, data: data)
         }
@@ -61,6 +57,8 @@ final class TerminalStore: ObservableObject {
             if sessions.count < 2 && broadcastEnabled { broadcastEnabled = false }
             syncBroadcastBox()
             syncIdleTimerState()
+            let activeIds = Set(sessions.map(\.sessionId))
+            onSessionsChanged?(activeIds)
         }
     }
     @Published var activeSessionId: String? = nil { didSet { syncIdleTimerState() } }
@@ -70,6 +68,7 @@ final class TerminalStore: ObservableObject {
     @Published var completions: [CompletionItem] = []
     @Published var sessionCwds: [String: String] = [:]
     @Published var pendingAutoOpenSftpSessionId: String? = nil
+    @Published var liveFollowedCwdVersion: UInt64 = 0
 
     nonisolated let core: GravityCoreBridge
     nonisolated let controllerRegistry = ControllerRegistry()
@@ -80,6 +79,7 @@ final class TerminalStore: ObservableObject {
     let hosts: HostsStore
     let settingsStore: SettingsStore
     private let bgGuard: BackgroundSessionGuard
+    var onSessionsChanged: ((Set<String>) -> Void)?
 
     private var completionTask: Task<Void, Never>?
     var resizeTasks: [String: Task<Void, Never>] = [:]
@@ -113,6 +113,19 @@ final class TerminalStore: ObservableObject {
     }
 
     var hasActiveWork: Bool { sessions.contains { $0.isConnected || $0.isConnecting } }
+
+    var connectedBroadcastTargetIds: [String] {
+        let connected = sessions.filter(\.isConnected).map(\.sessionId)
+        return (broadcastEnabled && connected.count >= 2) ? connected : []
+    }
+
+    func broadcastTargets(for sessionId: String) -> [String] {
+        let targets = connectedBroadcastTargetIds
+        if targets.count >= 2 && targets.contains(sessionId) {
+            return targets
+        }
+        return [sessionId]
+    }
 
     private func syncBroadcastBox() {
         let connected = sessions.filter(\.isConnected).map(\.sessionId)
@@ -168,6 +181,45 @@ final class TerminalStore: ObservableObject {
         }
     }
 
+    static func mergeReturnedSessionInfo(
+        rpcInfo: SessionInfo,
+        existingLive: SessionInfo?,
+        preferredInitialDir: String,
+        recordedCwd: String?
+    ) -> (merged: SessionInfo, resolvedCwd: String) {
+        let fallbackDir = preferredInitialDir.isEmpty ? (rpcInfo.homeDir.isEmpty ? "/" : rpcInfo.homeDir) : preferredInitialDir
+        let effectiveCwd: String = {
+            if let recordedCwd, !recordedCwd.isEmpty, recordedCwd != "/" {
+                return recordedCwd
+            }
+            if let live = existingLive, !live.currentDir.isEmpty, live.currentDir != "/" {
+                return live.currentDir
+            }
+            if let recordedCwd, !recordedCwd.isEmpty {
+                return fallbackDir != "/" ? fallbackDir : recordedCwd
+            }
+            return fallbackDir.isEmpty ? "/" : fallbackDir
+        }()
+
+        var out = rpcInfo
+        if let live = existingLive {
+            if live.status != "connecting" {
+                out.status = live.status
+            }
+            if live.sftpReady {
+                out.sftpReady = true
+            }
+            if !live.error.isEmpty {
+                out.error = live.error
+            }
+            if !live.homeDir.isEmpty && (out.homeDir.isEmpty || out.homeDir == "/") {
+                out.homeDir = live.homeDir
+            }
+        }
+        out.currentDir = effectiveCwd
+        return (out, effectiveCwd)
+    }
+
     // MARK: - CWD
 
     func currentRemoteDir(for sessionId: String) -> String {
@@ -181,23 +233,44 @@ final class TerminalStore: ObservableObject {
         if let idx = sessions.firstIndex(where: { $0.sessionId == sessionId }) { sessions[idx].currentDir = path }
     }
 
-    func handleRemoteCwdChange(sessionId: String, path: String) {
+    /// Invoked when local OSC-7 parser detects a remote CWD change: ALWAYS report to Go Core for path autocomplete,
+    /// and trigger live SFTP directory follow only when `settings.sftpFollowTerminal` is enabled.
+    func handleOsc7CwdDetected(sessionId: String, path: String) {
+        guard !path.isEmpty else { return }
+        updateRemoteCwd(sessionId: sessionId, path: path)
+        Task { let _: Bool? = try? await core.call("setSessionCWD", ["sessionId": sessionId, "remotePath": path]) }
+        if settings.sftpFollowTerminal {
+            liveFollowedCwdVersion &+= 1
+        }
+    }
+
+    /// Invoked when Go Core emits `"session:cwd"` (`cwd` or `path`): update local state WITHOUT echoing `"setSessionCWD"` back to Go.
+    func handleCoreSessionCwdEvent(sessionId: String, path: String) {
+        guard !path.isEmpty else { return }
         updateRemoteCwd(sessionId: sessionId, path: path)
         if settings.sftpFollowTerminal {
-            Task { let _: Bool? = try? await core.call("setSessionCWD", ["sessionId": sessionId, "remotePath": path]) }
+            liveFollowedCwdVersion &+= 1
         }
+    }
+
+    func handleRemoteCwdChange(sessionId: String, path: String) {
+        handleOsc7CwdDetected(sessionId: sessionId, path: path)
     }
 
     // MARK: - Input
 
+    func sendTerminalBytes(sessionId: String, data: Data) {
+        broadcastBox.dispatch(fromSessionId: sessionId, data: data, core: core)
+    }
+
     func sendTerminalData(sessionId: String, data: Data) {
         if let ctrl = terminalControllers[sessionId] { ctrl.sendRawBytes(data) }
-        else { broadcastBox.dispatch(fromSessionId: sessionId, data: data, core: core) }
+        else { sendTerminalBytes(sessionId: sessionId, data: data) }
     }
 
     func sendTerminalString(sessionId: String, text: String) {
         if let ctrl = terminalControllers[sessionId] { ctrl.sendText(text) }
-        else if let data = text.data(using: .utf8) { broadcastBox.dispatch(fromSessionId: sessionId, data: data, core: core) }
+        else if let data = text.data(using: .utf8) { sendTerminalBytes(sessionId: sessionId, data: data) }
     }
 
     func fillTerminalInput(sessionId: String, text: String) {
@@ -216,7 +289,7 @@ final class TerminalStore: ObservableObject {
             ctrl.selection = nil
             ctrl.sendRawString(payload)
         } else if let data = payload.data(using: .utf8) {
-            broadcastBox.dispatch(fromSessionId: sessionId, data: data, core: core)
+            sendTerminalBytes(sessionId: sessionId, data: data)
         }
     }
 
@@ -275,7 +348,7 @@ final class TerminalStore: ObservableObject {
             sessionId: sessionId, initialCols: cols, initialRows: rows,
             keywordHighlightEnabled: { registry.isKeywordHighlightEnabled() },
             onCwdDetected: { [weak self] remotePath in
-                Task { @MainActor [weak self] in self?.handleRemoteCwdChange(sessionId: sessionId, path: remotePath) }
+                Task { @MainActor [weak self] in self?.handleOsc7CwdDetected(sessionId: sessionId, path: remotePath) }
             },
             onInputLineChanged: { [weak self] line in
                 Task { @MainActor [weak self] in self?.handleInputLine(line, sessionId: sessionId) }
@@ -320,14 +393,22 @@ final class TerminalStore: ObservableObject {
             let controller = makeTerminalController(sessionId: info.sessionId, cols: cols, rows: rows)
             controllerRegistry.set(controller, for: info.sessionId)
             terminalControllers[info.sessionId] = controller
+
+            let existingIdx = sessions.firstIndex(where: { $0.sessionId == info.sessionId })
+            let existingLive = existingIdx.map { sessions[$0] }
             let initialDir = server.defaultRemotePath.isEmpty ? info.homeDir : server.defaultRemotePath
-            if sessionCwds[info.sessionId] == nil {
-                sessionCwds[info.sessionId] = initialDir.isEmpty ? "/" : initialDir
+            let (mergedInfo, resolvedCwd) = Self.mergeReturnedSessionInfo(
+                rpcInfo: info,
+                existingLive: existingLive,
+                preferredInitialDir: initialDir,
+                recordedCwd: sessionCwds[info.sessionId]
+            )
+            sessionCwds[info.sessionId] = resolvedCwd
+            if let idx = existingIdx {
+                sessions[idx] = mergedInfo
+            } else {
+                sessions.append(mergedInfo)
             }
-            var finalInfo = info
-            finalInfo.currentDir = sessionCwds[info.sessionId] ?? "/"
-            if let idx = sessions.firstIndex(where: { $0.sessionId == info.sessionId }) { sessions[idx] = finalInfo }
-            else { sessions.append(finalInfo) }
             activeSessionId = info.sessionId
             if settings.autoOpenSftp { pendingAutoOpenSftpSessionId = info.sessionId }
             await settingsStore.refreshSSHCache()
