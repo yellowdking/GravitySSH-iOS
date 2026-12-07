@@ -171,20 +171,20 @@ final class V222AutocompleteTests: XCTestCase {
         XCTAssertEqual(ctrl.committedInputLine, "docker ps")
         XCTAssertEqual(ctrl.currentInputLine, "docker ps")
 
-        // Left arrow x3 (including TouchCursorEngine sendArrow) moves cursor mid-line:
+        // Left arrow x2 (including TouchCursorEngine sendArrow) moves cursor mid-line:
         // activeQuery becomes "" (popup hidden while mid-line), WITHOUT wiping scalars!
-        _ = ctrl.sendArrow(.left, repeat: 3)
-        XCTAssertEqual(ctrl.lineTracker.cursor, 6)
+        _ = ctrl.sendArrow(.left, repeat: 2)
+        XCTAssertEqual(ctrl.lineTracker.cursor, 7)
         XCTAssertEqual(ctrl.committedInputLine, "docker ps")
         XCTAssertEqual(ctrl.currentInputLine, "", "Mid-line cursor must suppress autocomplete query without wiping scalars")
 
-        // Insert "-a " mid-line -> "docker -a ps", cursor at 9 (still < 12)
+        // Insert "-a " mid-line -> "docker -a ps", cursor at 10 (still < 12)
         ctrl.sendText("-a ")
         XCTAssertEqual(ctrl.committedInputLine, "docker -a ps")
         XCTAssertEqual(ctrl.currentInputLine, "")
 
-        // Move back to End (Right x3 or End/^E) -> cursor == scalars.count -> query resumes as "docker -a ps"!
-        _ = ctrl.sendArrow(.right, repeat: 3)
+        // Move back to End (Right x2 or End/^E) -> cursor == scalars.count -> query resumes as "docker -a ps"!
+        _ = ctrl.sendArrow(.right, repeat: 2)
         XCTAssertEqual(ctrl.currentInputLine, "docker -a ps")
 
         // ^A (Home) -> Delete forward (\e[3~) x7 removes "docker " -> ^E (End) -> " -a ps" -> "-a ps"
