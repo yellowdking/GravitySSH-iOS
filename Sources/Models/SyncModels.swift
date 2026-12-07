@@ -129,6 +129,7 @@ struct SyncInboxItem: Codable, Identifiable, Equatable, Hashable, Sendable {
     var keyCount: Int
     var shortcutCount: Int
     var templateCount: Int
+    var tunnelCount: Int
     var pairingBroken: Bool
     var errorMessage: String
 
@@ -136,19 +137,19 @@ struct SyncInboxItem: Codable, Identifiable, Equatable, Hashable, Sendable {
         itemId: String = "", msgId: String = "", senderDeviceId: String = "", senderLabel: String = "",
         senderPlatform: String = "", createdAt: Int64 = 0, expiresAt: Int64 = 0, totalBytes: Int64 = 0,
         serverCount: Int = 0, keyCount: Int = 0, shortcutCount: Int = 0, templateCount: Int = 0,
-        pairingBroken: Bool = false, errorMessage: String = ""
+        tunnelCount: Int = 0, pairingBroken: Bool = false, errorMessage: String = ""
     ) {
         self.itemId = itemId; self.msgId = msgId; self.senderDeviceId = senderDeviceId
         self.senderLabel = senderLabel; self.senderPlatform = senderPlatform
         self.createdAt = createdAt; self.expiresAt = expiresAt; self.totalBytes = totalBytes
         self.serverCount = serverCount; self.keyCount = keyCount
         self.shortcutCount = shortcutCount; self.templateCount = templateCount
-        self.pairingBroken = pairingBroken; self.errorMessage = errorMessage
+        self.tunnelCount = tunnelCount; self.pairingBroken = pairingBroken; self.errorMessage = errorMessage
     }
 
     enum CodingKeys: String, CodingKey {
         case itemId, msgId, senderDeviceId, senderLabel, senderPlatform, createdAt, expiresAt
-        case totalBytes, serverCount, keyCount, shortcutCount, templateCount, pairingBroken, errorMessage
+        case totalBytes, serverCount, keyCount, shortcutCount, templateCount, tunnelCount, pairingBroken, errorMessage
     }
 
     init(from decoder: Decoder) throws {
@@ -159,6 +160,7 @@ struct SyncInboxItem: Codable, Identifiable, Equatable, Hashable, Sendable {
         expiresAt = c.decodeInt64(.expiresAt); totalBytes = c.decodeInt64(.totalBytes)
         serverCount = c.decodeInt(.serverCount); keyCount = c.decodeInt(.keyCount)
         shortcutCount = c.decodeInt(.shortcutCount); templateCount = c.decodeInt(.templateCount)
+        tunnelCount = c.decodeInt(.tunnelCount)
         pairingBroken = c.decodeBool(.pairingBroken); errorMessage = c.decodeString(.errorMessage)
     }
 }
@@ -228,21 +230,22 @@ struct SyncReceivePreview: Codable, Identifiable, Equatable, Hashable, Sendable 
     var keyCount: Int
     var shortcutCount: Int
     var templateCount: Int
+    var tunnelCount: Int
 
     init(
         previewId: String = "", schemaVersion: Int = 1, exportedAt: String = "",
         sourcePlatform: String = "", sourceDevice: String = "",
-        serverCount: Int = 0, keyCount: Int = 0, shortcutCount: Int = 0, templateCount: Int = 0
+        serverCount: Int = 0, keyCount: Int = 0, shortcutCount: Int = 0, templateCount: Int = 0, tunnelCount: Int = 0
     ) {
         self.previewId = previewId; self.schemaVersion = schemaVersion; self.exportedAt = exportedAt
         self.sourcePlatform = sourcePlatform; self.sourceDevice = sourceDevice
         self.serverCount = serverCount; self.keyCount = keyCount
-        self.shortcutCount = shortcutCount; self.templateCount = templateCount
+        self.shortcutCount = shortcutCount; self.templateCount = templateCount; self.tunnelCount = tunnelCount
     }
 
     enum CodingKeys: String, CodingKey {
         case previewId, schemaVersion, exportedAt, sourcePlatform, sourceDevice
-        case serverCount, keyCount, shortcutCount, templateCount
+        case serverCount, keyCount, shortcutCount, templateCount, tunnelCount
     }
 
     init(from decoder: Decoder) throws {
@@ -251,7 +254,7 @@ struct SyncReceivePreview: Codable, Identifiable, Equatable, Hashable, Sendable 
         exportedAt = c.decodeString(.exportedAt); sourcePlatform = c.decodeString(.sourcePlatform)
         sourceDevice = c.decodeString(.sourceDevice); serverCount = c.decodeInt(.serverCount)
         keyCount = c.decodeInt(.keyCount); shortcutCount = c.decodeInt(.shortcutCount)
-        templateCount = c.decodeInt(.templateCount)
+        templateCount = c.decodeInt(.templateCount); tunnelCount = c.decodeInt(.tunnelCount)
     }
 }
 
@@ -327,21 +330,26 @@ struct SyncImportSummary: Codable, Equatable, Hashable, Sendable {
     var shortcutsUpdated: Int
     var templatesAdded: Int
     var templatesUpdated: Int
+    var tunnelsAdded: Int
+    var tunnelsUpdated: Int
 
     enum CodingKeys: String, CodingKey {
         case mode, serversAdded, serversUpdated, keysAdded, keysUpdated
         case shortcutsAdded, shortcutsUpdated, templatesAdded, templatesUpdated
+        case tunnelsAdded, tunnelsUpdated
     }
 
     init(
         mode: String = "merge", serversAdded: Int = 0, serversUpdated: Int = 0,
         keysAdded: Int = 0, keysUpdated: Int = 0, shortcutsAdded: Int = 0,
-        shortcutsUpdated: Int = 0, templatesAdded: Int = 0, templatesUpdated: Int = 0
+        shortcutsUpdated: Int = 0, templatesAdded: Int = 0, templatesUpdated: Int = 0,
+        tunnelsAdded: Int = 0, tunnelsUpdated: Int = 0
     ) {
         self.mode = mode; self.serversAdded = serversAdded; self.serversUpdated = serversUpdated
         self.keysAdded = keysAdded; self.keysUpdated = keysUpdated
         self.shortcutsAdded = shortcutsAdded; self.shortcutsUpdated = shortcutsUpdated
         self.templatesAdded = templatesAdded; self.templatesUpdated = templatesUpdated
+        self.tunnelsAdded = tunnelsAdded; self.tunnelsUpdated = tunnelsUpdated
     }
 
     init(from decoder: Decoder) throws {
@@ -351,6 +359,7 @@ struct SyncImportSummary: Codable, Equatable, Hashable, Sendable {
         keysUpdated = c.decodeInt(.keysUpdated); shortcutsAdded = c.decodeInt(.shortcutsAdded)
         shortcutsUpdated = c.decodeInt(.shortcutsUpdated); templatesAdded = c.decodeInt(.templatesAdded)
         templatesUpdated = c.decodeInt(.templatesUpdated)
+        tunnelsAdded = c.decodeInt(.tunnelsAdded); tunnelsUpdated = c.decodeInt(.tunnelsUpdated)
     }
 }
 
