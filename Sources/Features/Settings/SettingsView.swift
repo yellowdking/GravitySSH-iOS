@@ -60,6 +60,11 @@ struct SettingsView: View {
     @State private var fontSizeDraft: Double = 14
     @State private var isDraggingFontSlider = false
     @State private var showBatchSheet = false
+    @State private var proxyTypeDraft: String = "http"
+    @State private var proxyHostDraft: String = ""
+    @State private var proxyPortDraft: String = ""
+    @State private var proxyUsernameDraft: String = ""
+    @State private var proxyPasswordDraft: String = ""
 
     private var syncSubtitle: String {
         switch sync.syncOverview.relay.mode {
@@ -78,7 +83,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = settingsStore.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.2.2" }
+        if trimmed.isEmpty { return "v2.3.0" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
@@ -91,6 +96,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 12) {
                     navigationCardsSection
+                    appProxyCard
                     SettingsSecurityCard()
                     SnapshotsSectionView()
                     touchCursorCard
@@ -128,11 +134,15 @@ struct SettingsView: View {
         }
         .onAppear {
             fontSizeDraft = Double(settingsStore.settings.terminalFontSize)
+            syncProxyDrafts(from: settingsStore.settings)
             Task {
                 await tunnelsStore.refresh()
                 await snapshots.refresh()
                 await sync.refreshOverview()
             }
+        }
+        .onChange(of: settingsStore.settings) { newSettings in
+            syncProxyDrafts(from: newSettings)
         }
         .onChange(of: settingsStore.settings.terminalFontSize) { newValue in
             if !isDraggingFontSlider {
@@ -204,6 +214,131 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    private var appProxyCard: some View {
+        AgCard {
+            VStack(alignment: .leading, spacing: 11) {
+                Text("全局代理")
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundColor(AgPalette.textPrimary)
+
+                AgSwitchRow(title: "启用代理", isOn: settingBinding(\.appProxyEnabled))
+
+                AgSegmentedPicker(
+                    selection: Binding(
+                        get: { proxyTypeDraft },
+                        set: { newVal in
+                            proxyTypeDraft = newVal
+                            saveProxyDrafts()
+                        }
+                    ),
+                    options: [
+                        ("http", "HTTP"),
+                        ("socks5", "SOCKS5")
+                    ]
+                )
+
+                HStack(spacing: 10) {
+                    AgTextField(
+                        label: "地址",
+                        placeholder: "127.0.0.1",
+                        text: $proxyHostDraft,
+                        monospaced: true,
+                        keyboard: .URL
+                    )
+                    AgTextField(
+                        label: "端口",
+                        placeholder: "7890",
+                        text: $proxyPortDraft,
+                        monospaced: true,
+                        keyboard: .numberPad
+                    )
+                    .frame(width: 104)
+                }
+
+                HStack(spacing: 10) {
+                    AgTextField(
+                        label: "账号",
+                        placeholder: "可选",
+                        text: $proxyUsernameDraft,
+                        monospaced: true,
+                        keyboard: .asciiCapable
+                    )
+                    AgTextField(
+                        label: "密码",
+                        placeholder: "可选",
+                        text: $proxyPasswordDraft,
+                        isSecure: true
+                    )
+                }
+
+                HStack(spacing: 10) {
+                    AgSecondaryButton(
+                        title: "保存",
+                        tint: AgPalette.textPrimary
+                    ) {
+                        saveProxyDrafts(showToast: true)
+                    }
+
+                    AgSecondaryButton(
+                        title: "测试连通",
+                        tint: AgPalette.cyan,
+                        isLoading: settingsStore.isTestingProxy
+                    ) {
+                        saveProxyDrafts()
+                        let portNum = Int(proxyPortDraft.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                        let payload = AppProxyTestPayload(
+                            type: proxyTypeDraft,
+                            host: proxyHostDraft.trimmingCharacters(in: .whitespacesAndNewlines),
+                            port: portNum,
+                            username: proxyUsernameDraft.trimmingCharacters(in: .whitespacesAndNewlines),
+                            password: proxyPasswordDraft
+                        )
+                        Task { await settingsStore.testAppProxy(payload) }
+                    }
+                }
+
+                if let testRes = settingsStore.proxyTestResult {
+                    let inlineText = testRes.ok
+                        ? "已连通 \(testRes.latencyMs)ms"
+                        : (testRes.message.isEmpty ? "连接失败" : testRes.message)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(testRes.ok ? AgPalette.green : AgPalette.red)
+                            .frame(width: 7, height: 7)
+                        Text(inlineText)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(testRes.ok ? AgPalette.green : AgPalette.red)
+                            .lineLimit(2)
+                    }
+                }
+            }
+        }
+    }
+
+    private func syncProxyDrafts(from cfg: AppSettings) {
+        proxyTypeDraft = (cfg.appProxyType == "socks5") ? "socks5" : "http"
+        proxyHostDraft = cfg.appProxyHost
+        proxyPortDraft = cfg.appProxyPort > 0 ? String(cfg.appProxyPort) : ""
+        proxyUsernameDraft = cfg.appProxyUsername
+        proxyPasswordDraft = cfg.appProxyPassword
+    }
+
+    private func saveProxyDrafts(showToast: Bool = false) {
+        var next = settingsStore.settings
+        next.appProxyType = (proxyTypeDraft == "socks5") ? "socks5" : "http"
+        next.appProxyHost = proxyHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedPort = Int(proxyPortDraft.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        next.appProxyPort = max(0, min(65535, parsedPort))
+        next.appProxyUsername = proxyUsernameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.appProxyPassword = proxyPasswordDraft
+        Task {
+            await settingsStore.updateSettings(next)
+            if showToast {
+                app.toast.show("已保存")
+            }
         }
     }
 
