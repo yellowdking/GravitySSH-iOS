@@ -18,7 +18,7 @@ struct GravitySSHApp: App {
             if Self.isRunningUnitTests {
                 AgPalette.bg.ignoresSafeArea()
             } else {
-                AppContent(app: app, lock: app.lock)
+                AppContent(app: app, lock: app.lock, settingsStore: app.settings)
                     .task { app.bootstrap() }
                     .onChange(of: scenePhase) { nextPhase in
                         app.handleScenePhase(nextPhase)
@@ -31,6 +31,7 @@ struct GravitySSHApp: App {
 private struct AppContent: View {
     let app: AppCoordinator
     @ObservedObject var lock: LockStore
+    @ObservedObject var settingsStore: SettingsStore
 
     var body: some View {
         ZStack {
@@ -38,22 +39,23 @@ private struct AppContent: View {
                 .injectStores(app)
 
             if lock.showPrivacyShield {
-                PrivacyShieldOverlay()
+                PrivacyShieldOverlay(skin: settingsStore.activeSkin)
                     .environmentObject(app)
                     .transition(.opacity)
                     .zIndex(999)
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(settingsStore.activeSkin.isLight ? .light : .dark)
         .animation(.easeOut(duration: 0.15), value: lock.showPrivacyShield)
     }
 }
 
 private struct PrivacyShieldOverlay: View {
+    let skin: AgSkin
+
     var body: some View {
         ZStack {
-            AgPalette.bg
-                .ignoresSafeArea()
+            AgWorkspaceBackgroundView(skin: skin)
 
             VStack(spacing: 14) {
                 ZStack {
