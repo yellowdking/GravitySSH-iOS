@@ -21,6 +21,10 @@ final class GravityCoreStubState {
     var tunnels: [TunnelView] = []
     var snapshots: [SnapshotBackup] = []
     var diagnostics: [DiagnosticEntry] = []
+    var setipCombos: [SetipComboPreset] = []
+    var setipConfigs: [String: SetipServerConfig] = [:]
+    var setipCacheReady: Bool = false
+    var setipCacheUpdatedAt: String = ""
 
     func resetForInit(dataDir: String) {
         lockState = VaultLockState(
@@ -38,6 +42,10 @@ final class GravityCoreStubState {
         tunnels.removeAll()
         snapshots.removeAll()
         diagnostics.removeAll()
+        setipCombos.removeAll()
+        setipConfigs.removeAll()
+        setipCacheReady = false
+        setipCacheUpdatedAt = ""
     }
 
     @discardableResult
@@ -199,10 +207,10 @@ extension GravityCoreBridge {
             let q = req.input.trimmingCharacters(in: .whitespacesAndNewlines)
             if q.isEmpty { return try ok([CompletionItem]()) }
             var out: [CompletionItem] = []
-            for cmd in ["docker", "git", "systemctl", "ls", "cd", "nginx"] where cmd.hasPrefix(q.lowercased()) {
-                out.append(CompletionItem(command: cmd, description: "命令", category: "命令", source: "builtin", insertText: cmd + " ", score: 300))
+            for cmd in ["docker", "docker compose", "df", "du", "dmesg", "git", "systemctl", "ls", "cd", "nginx", "setip", "ssh"] where cmd.hasPrefix(q.lowercased()) {
+                out.append(CompletionItem(command: cmd, description: "命令", category: "命令", source: "builtin", insertText: cmd + " ", score: 600 - out.count * 5))
             }
-            return try ok(Array(out.prefix(5)))
+            return try ok(Array(out.prefix(8)))
         case "getSchemas":
             return try ok([String]())
         default:
@@ -341,6 +349,170 @@ extension GravityCoreBridge {
         case "deleteVaultSnapshot":
             let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
             stub.snapshots.removeAll { $0.info.id == dict["id"] }
+            return try okVal(true)
+        default:
+            return try invokeStubV230(method: method, pData: pData, fail: fail)
+        }
+    }
+
+    private func invokeStubV230(
+        method: String,
+        pData: Data,
+        fail: (String) -> String
+    ) throws -> String {
+        let enc = JSONEncoder()
+        func okVal<E: Encodable>(_ val: E) throws -> String {
+            let s = String(data: try enc.encode(val), encoding: .utf8) ?? "null"
+            return "{\"ok\":true,\"data\":\(s)}"
+        }
+        switch method {
+        case "testAppProxy":
+            let req = (try? JSONDecoder().decode(AppProxyTestPayload.self, from: pData))
+            let host = (req?.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? req!.host.trimmingCharacters(in: .whitespacesAndNewlines)
+                : stub.settings.appProxyHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            let port = (req?.port ?? 0) > 0 ? (req?.port ?? 0) : stub.settings.appProxyPort
+            if host.isEmpty || port <= 0 {
+                return try okVal(ProxyTestResult(ok: false, latencyMs: 0, message: "代理未配置"))
+            }
+            return try okVal(ProxyTestResult(ok: false, latencyMs: 0, message: "连接失败"))
+        case "setipGetCacheStatus":
+            let fileCnt = stub.setipCacheReady ? 38 : 0
+            return try okVal(SetipListCacheStatus(
+                ready: stub.setipCacheReady,
+                updatedAt: stub.setipCacheUpdatedAt,
+                fileCount: fileCnt,
+                comboCount: stub.setipCacheReady ? stub.setipCombos.count : 0,
+                totalBytes: stub.setipCacheReady ? 102_400 : 0,
+                combos: stub.setipCombos,
+                provinces: SetipProvinceInfo.defaultCatalog
+            ))
+        case "setipRefreshLists":
+            let ts = ISO8601DateFormatter().string(from: Date())
+            stub.setipCacheReady = true
+            stub.setipCacheUpdatedAt = ts
+            return try okVal(SetipListCacheStatus(
+                ready: true,
+                updatedAt: ts,
+                fileCount: 38,
+                comboCount: stub.setipCombos.count,
+                totalBytes: 102_400,
+                combos: stub.setipCombos,
+                provinces: SetipProvinceInfo.defaultCatalog
+            ))
+        case "setipSaveCombo":
+            var combo = try JSONDecoder().decode(SetipComboPreset.self, from: pData)
+            let rawTokens = combo.regions.isEmpty
+                ? combo.comboKey.split(whereSeparator: { $0 == "," || $0 == "_" || $0 == " " }).map(String.init)
+                : combo.regions
+            var normalized: [String] = []
+            for raw in rawTokens {
+                let tok = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if tok.isEmpty { continue }
+                if tok == "china" || tok == "cn" {
+                    if !normalized.contains(tok) { normalized.append(tok) }
+                } else if let match = SetipProvinceInfo.defaultCatalog.first(where: {
+                    $0.short == tok || $0.code == tok || $0.name == raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                }) {
+                    if !normalized.contains(match.short) { normalized.append(match.short) }
+                }
+            }
+            if normalized.isEmpty { return fail("地区输入不能为空") }
+            combo.regions = normalized
+            combo.comboKey = normalized.sorted().joined(separator: "_")
+            if combo.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let existing = stub.setipCombos.first(where: { $0.comboKey == combo.comboKey }) {
+                    combo.id = existing.id
+                } else {
+                    combo.id = UUID().uuidString.lowercased()
+                }
+            }
+            if combo.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                combo.name = SetipProvinceInfo.displayRegions(normalized.joined(separator: ","))
+            }
+            combo.updatedAt = ISO8601DateFormatter().string(from: Date())
+            if let idx = stub.setipCombos.firstIndex(where: { $0.id == combo.id || $0.comboKey == combo.comboKey }) {
+                stub.setipCombos[idx] = combo
+            } else {
+                stub.setipCombos.append(combo)
+            }
+            return try okVal(combo)
+        case "setipDeleteCombo":
+            let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
+            let targetId = (dict["id"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            stub.setipCombos.removeAll { $0.id == targetId }
+            return try okVal(true)
+        case "setipGetServerConfig":
+            let dict = (try? JSONDecoder().decode([String: String].self, from: pData)) ?? [:]
+            let srvId = (dict["serverId"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cfg = stub.setipConfigs[srvId] ?? SetipServerConfig(serverId: srvId, mode: "local", rules: [])
+            return try okVal(cfg)
+        case "setipSaveServerConfig":
+            var cfg = try JSONDecoder().decode(SetipServerConfig.self, from: pData)
+            let srvId = cfg.serverId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if srvId.isEmpty { return fail("主机 ID 不能为空") }
+            cfg.serverId = srvId
+            if cfg.mode != "server" { cfg.mode = "local" }
+            stub.setipConfigs[srvId] = cfg
+            return try okVal(cfg)
+        case "setipInspect":
+            struct Req: Decodable { let sessionId: String?; let serverId: String? }
+            let req = try? JSONDecoder().decode(Req.self, from: pData)
+            let srvId = (req?.serverId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cfg = stub.setipConfigs[srvId] ?? SetipServerConfig(serverId: srvId, mode: "local", rules: [])
+            return try okVal(SetipInspectResult(
+                serverId: srvId,
+                installed: false,
+                mode: cfg.mode,
+                paused: false,
+                enableCron: cfg.mode == "server",
+                rules: cfg.rules,
+                forwards: cfg.forwards,
+                whitelistV4: cfg.whitelistV4,
+                whitelistV6: cfg.whitelistV6,
+                enableNpm: cfg.enableNpm,
+                npmGroups: cfg.npmGroups,
+                npmCfRealIp: cfg.npmCfRealIp,
+                cacheFileCount: stub.setipCacheReady ? 38 : 0,
+                serverListUpdatedAt: cfg.lastPushedListAt,
+                localListUpdatedAt: stub.setipCacheUpdatedAt,
+                needsListPush: cfg.mode == "local" && cfg.lastPushedListAt.isEmpty
+            ))
+        case "setipApply":
+            struct Req: Decodable { let sessionId: String?; let config: SetipServerConfig }
+            let req = try JSONDecoder().decode(Req.self, from: pData)
+            var updated = req.config
+            let ts = ISO8601DateFormatter().string(from: Date())
+            updated.lastAppliedAt = ts
+            if updated.mode == "local" { updated.lastPushedListAt = ts }
+            if !updated.serverId.isEmpty { stub.setipConfigs[updated.serverId] = updated }
+            return try okVal(updated)
+        case "setipPushLists":
+            struct Req: Decodable { let sessionId: String?; let serverId: String? }
+            let req = try? JSONDecoder().decode(Req.self, from: pData)
+            let srvId = (req?.serverId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var cfg = stub.setipConfigs[srvId] ?? SetipServerConfig(serverId: srvId, mode: "local", rules: [])
+            let ts = ISO8601DateFormatter().string(from: Date())
+            cfg.lastPushedListAt = ts
+            if !srvId.isEmpty { stub.setipConfigs[srvId] = cfg }
+            return try okVal(cfg)
+        case "setipTogglePause":
+            return try okVal(true)
+        case "composeCheckDir":
+            struct Req: Decodable { let sessionId: String?; let dir: String? }
+            let req = try? JSONDecoder().decode(Req.self, from: pData)
+            return try okVal(ComposeUpdatePrompt(
+                sessionId: req?.sessionId ?? "",
+                dir: req?.dir ?? "",
+                images: []
+            ))
+        case "composeRunUpdate":
+            return try okVal(true)
+        case "dockerProxyPullImage":
+            struct Req: Decodable { let sessionId: String?; let image: String? }
+            let req = try? JSONDecoder().decode(Req.self, from: pData)
+            let img = (req?.image ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if img.isEmpty { return fail("镜像名称不能为空") }
             return try okVal(true)
         default:
             return "{\"ok\":true,\"data\":null}"
