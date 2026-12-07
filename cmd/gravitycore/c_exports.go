@@ -9,14 +9,17 @@ import "C"
 
 import "unsafe"
 
+const platformRepo = "yellowdking/GravitySSH-iOS"
+
 //export GravityCoreInit
 func GravityCoreInit(dataDir, tempDir, deviceName, appVersion, deviceKeyHex *C.char) *C.char {
-	res := globalEngine.Init(
+	res := globalEngine.InitSimple(
 		cStr(dataDir),
 		cStr(tempDir),
 		cStr(deviceName),
 		cStr(appVersion),
 		cStr(deviceKeyHex),
+		platformRepo,
 	)
 	return C.CString(res)
 }
