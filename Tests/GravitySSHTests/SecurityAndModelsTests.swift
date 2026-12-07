@@ -19,25 +19,16 @@ final class SecurityAndModelsTests: XCTestCase {
 
         let deviceKeyHex = String(repeating: "a5", count: 32)
         let initState = try await GravityCoreBridge.shared.initialize(
-            dataDir: dataDir.path,
-            tempDir: tempDir.path,
-            deviceName: "XCTest-iPhone",
-            appVersion: "2.1.0",
-            deviceKeyHex: deviceKeyHex
+            dataDir: dataDir.path, tempDir: tempDir.path,
+            deviceName: "XCTest-iPhone", appVersion: "2.2.0", deviceKeyHex: deviceKeyHex
         )
         XCTAssertFalse(initState.locked)
         XCTAssertFalse(initState.hasPassword)
 
         // 1. Server CRUD
         let saveReq = ServerSaveRequest(
-            name: "Prod-HK",
-            group: "香港",
-            color: "#38BDF8",
-            host: "10.20.30.40",
-            port: 2222,
-            username: "ubuntu",
-            authType: .password,
-            password: "S3cretServerPassword!"
+            name: "Prod-HK", group: "香港", color: "#38BDF8", host: "10.20.30.40",
+            port: 2222, username: "ubuntu", authType: .password, password: "S3cretServerPassword!"
         )
         let savedServer: ServerView = try await GravityCoreBridge.shared.call("saveServer", saveReq)
         XCTAssertFalse(savedServer.id.isEmpty)
@@ -342,7 +333,7 @@ final class SecurityAndModelsTests: XCTestCase {
         addTeardownBlock { try? fm.removeItem(at: rootDir) }
         let state = try await GravityCoreBridge.shared.initialize(
             dataDir: dataDir.path, tempDir: tempDir.path,
-            deviceName: "XCTest-\(tag)", appVersion: "2.1.0",
+            deviceName: "XCTest-\(tag)", appVersion: "2.2.0",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator()
@@ -426,11 +417,20 @@ final class SecurityAndModelsTests: XCTestCase {
     @MainActor
     func testLockCleanupClearsEverySliceStore() {
         let app = AppCoordinator()
-        app.terminal.sessions = [SessionInfo(sessionId: "s-1", host: "h", status: "connected")]
+        app.terminal.sessions = [
+            SessionInfo(sessionId: "s-1", host: "h1", status: "connected"),
+            SessionInfo(sessionId: "s-2", host: "h2", status: "connected")
+        ]
         app.terminal.activeSessionId = "s-1"
+        app.terminal.broadcastEnabled = true
         app.hosts.servers = [ServerView(id: "h-1", name: "n", host: "h", username: "u")]
+        app.hosts.latencies["h-1"] = ServerLatencyResult(serverId: "h-1", reachable: true, latencyMs: 18)
         app.keys.sshKeys = [SSHKeyMeta(id: "k-1", name: "k")]
         app.sftp.activeTransfers["t-1"] = TransferProgress(transferId: "t-1", sessionId: "s-1", status: "running")
+        app.tunnels.tunnels = [TunnelView(id: "tn-1", serverId: "h-1", status: "running")]
+        app.ops.snapshotsBySession["s-1"] = OpsSnapshot(dockerAvailable: true)
+        app.batch.results = [BatchExecResult(serverId: "h-1", ok: true, durationMs: 12)]
+        app.snapshots.snapshots = [VaultSnapshotInfo(id: "sn-1", serverCount: 1)]
         let before = app.lock.loadEpoch
 
         app.lock.applyLockedUICleanup()
@@ -439,8 +439,14 @@ final class SecurityAndModelsTests: XCTestCase {
         XCTAssertEqual(app.lock.loadEpoch, before &+ 1)
         XCTAssertTrue(app.terminal.sessions.isEmpty)
         XCTAssertNil(app.terminal.activeSessionId)
+        XCTAssertFalse(app.terminal.broadcastEnabled)
         XCTAssertTrue(app.hosts.servers.isEmpty)
+        XCTAssertTrue(app.hosts.latencies.isEmpty)
         XCTAssertTrue(app.keys.sshKeys.isEmpty)
         XCTAssertTrue(app.sftp.activeTransfers.isEmpty)
+        XCTAssertTrue(app.tunnels.tunnels.isEmpty)
+        XCTAssertTrue(app.ops.snapshotsBySession.isEmpty)
+        XCTAssertTrue(app.batch.results.isEmpty)
+        XCTAssertTrue(app.snapshots.snapshots.isEmpty)
     }
 }
