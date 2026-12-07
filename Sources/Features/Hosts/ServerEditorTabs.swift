@@ -45,7 +45,7 @@ struct ServerBasicTabView: View {
                             Circle()
                                 .fill(AgPalette.colorFromHex(hex))
                                 .frame(width: 28, height: 28)
-                                .overlay(Circle().strokeBorder(selected ? Color.white : Color.clear, lineWidth: 2.5))
+                                .overlay(Circle().strokeBorder(selected ? AgPalette.textPrimary : Color.clear, lineWidth: 2.5))
                         }
                         .buttonStyle(.plain)
                     }
