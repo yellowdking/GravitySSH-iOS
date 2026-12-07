@@ -9,45 +9,27 @@ struct ServerBasicTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            AgTextField(
-                label: "主机名称",
-                placeholder: "生产节点-01",
-                text: field(\.name)
-            )
-
-            AgTextField(
-                label: "分组",
-                placeholder: "默认分组",
-                text: field(\.group)
-            )
+            AgTextField(label: "主机名称", placeholder: "生产节点-01", text: field(\.name))
+            AgTextField(label: "分组", placeholder: "默认分组", text: field(\.group))
 
             HStack(spacing: 10) {
                 AgTextField(
-                    label: "主机地址",
-                    placeholder: "IP 或域名",
-                    text: field(\.host),
-                    monospaced: true,
-                    keyboard: .URL
+                    label: "主机地址", placeholder: "IP 或域名",
+                    text: field(\.host), monospaced: true, keyboard: .URL
                 )
-
                 AgTextField(
-                    label: "端口",
-                    placeholder: "22",
+                    label: "端口", placeholder: "22",
                     text: digitsBinding($portText, maxDigits: 5) { p in
                         if (1...65535).contains(p) { draft.port = p }
                     },
-                    monospaced: true,
-                    keyboard: .numberPad
+                    monospaced: true, keyboard: .numberPad
                 )
                 .frame(width: 96)
             }
 
             AgTextField(
-                label: "用户名",
-                placeholder: "root",
-                text: field(\.username),
-                monospaced: true,
-                keyboard: .asciiCapable
+                label: "用户名", placeholder: "root",
+                text: field(\.username), monospaced: true, keyboard: .asciiCapable
             )
 
             ServerSectionLabel("颜色标识")
@@ -86,8 +68,7 @@ struct ServerBasicTabView: View {
                 AgTextField(
                     label: "密码",
                     placeholder: hasSavedPassword ? "留空保持原密码" : "输入密码",
-                    text: field(\.password),
-                    isSecure: true
+                    text: field(\.password), isSecure: true
                 )
             }
 
@@ -101,10 +82,7 @@ struct ServerBasicTabView: View {
     }
 
     private func field(_ kp: WritableKeyPath<ServerSaveRequest, String>) -> Binding<String> {
-        Binding(
-            get: { draft[keyPath: kp] },
-            set: { draft[keyPath: kp] = $0; onFieldChanged() }
-        )
+        Binding(get: { draft[keyPath: kp] }, set: { draft[keyPath: kp] = $0; onFieldChanged() })
     }
 
     private func digitsBinding(_ target: Binding<String>, maxDigits: Int, onInt: @escaping (Int) -> Void) -> Binding<String> {
@@ -127,9 +105,7 @@ struct ServerProxyTabView: View {
     let onFieldChanged: () -> Void
 
     private let proxyChoices: [(ProxyType, String)] = [
-        (.none, "直连"),
-        (.socks5, "SOCKS5"),
-        (.http, "HTTP")
+        (.none, "直连"), (.socks5, "SOCKS5"), (.http, "HTTP")
     ]
 
     var body: some View {
@@ -149,19 +125,12 @@ struct ServerProxyTabView: View {
             if draft.proxy.type != .none {
                 HStack(spacing: 10) {
                     AgTextField(
-                        label: "代理地址",
-                        placeholder: "127.0.0.1",
-                        text: Binding(
-                            get: { draft.proxy.host },
-                            set: { draft.proxy.host = $0; onFieldChanged() }
-                        ),
-                        monospaced: true,
-                        keyboard: .URL
+                        label: "代理地址", placeholder: "127.0.0.1",
+                        text: Binding(get: { draft.proxy.host }, set: { draft.proxy.host = $0; onFieldChanged() }),
+                        monospaced: true, keyboard: .URL
                     )
-
                     AgTextField(
-                        label: "端口",
-                        placeholder: "1080",
+                        label: "端口", placeholder: "1080",
                         text: Binding(
                             get: { proxyPortText },
                             set: { raw in
@@ -171,30 +140,19 @@ struct ServerProxyTabView: View {
                                 onFieldChanged()
                             }
                         ),
-                        monospaced: true,
-                        keyboard: .numberPad
+                        monospaced: true, keyboard: .numberPad
                     )
                     .frame(width: 96)
                 }
 
                 AgTextField(
-                    label: "代理用户名",
-                    placeholder: "选填",
-                    text: Binding(
-                        get: { draft.proxy.username },
-                        set: { draft.proxy.username = $0; onFieldChanged() }
-                    ),
-                    monospaced: true,
-                    keyboard: .asciiCapable
+                    label: "代理用户名", placeholder: "选填",
+                    text: Binding(get: { draft.proxy.username }, set: { draft.proxy.username = $0; onFieldChanged() }),
+                    monospaced: true, keyboard: .asciiCapable
                 )
-
                 AgTextField(
-                    label: "代理密码",
-                    placeholder: hasSavedPassword ? "留空保持原密码" : "选填",
-                    text: Binding(
-                        get: { draft.proxy.password },
-                        set: { draft.proxy.password = $0; onFieldChanged() }
-                    ),
+                    label: "代理密码", placeholder: hasSavedPassword ? "留空保持原密码" : "选填",
+                    text: Binding(get: { draft.proxy.password }, set: { draft.proxy.password = $0; onFieldChanged() }),
                     isSecure: true
                 )
             }
@@ -211,9 +169,7 @@ struct ServerJumpTabView: View {
     let onFieldChanged: () -> Void
 
     private let jumpChoices: [(JumpMode, String)] = [
-        (.none, "不使用"),
-        (.server, "已有主机"),
-        (.custom, "自定义")
+        (.none, "不使用"), (.server, "已有主机"), (.custom, "自定义")
     ]
 
     private var candidateServers: [ServerView] {
@@ -239,13 +195,10 @@ struct ServerJumpTabView: View {
             switch draft.jumpHost.mode {
             case .none:
                 EmptyView()
-
             case .server:
                 ServerSectionLabel("跳板主机")
                 if candidateServers.isEmpty {
-                    Text("暂无可选主机")
-                        .font(.system(size: 13))
-                        .foregroundColor(AgPalette.textMuted)
+                    Text("暂无可选主机").font(.system(size: 13)).foregroundColor(AgPalette.textMuted)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -258,23 +211,15 @@ struct ServerJumpTabView: View {
                         }
                     }
                 }
-
             case .custom:
                 HStack(spacing: 10) {
                     AgTextField(
-                        label: "跳板地址",
-                        placeholder: "IP 或域名",
-                        text: Binding(
-                            get: { draft.jumpHost.host },
-                            set: { draft.jumpHost.host = $0; onFieldChanged() }
-                        ),
-                        monospaced: true,
-                        keyboard: .URL
+                        label: "跳板地址", placeholder: "IP 或域名",
+                        text: Binding(get: { draft.jumpHost.host }, set: { draft.jumpHost.host = $0; onFieldChanged() }),
+                        monospaced: true, keyboard: .URL
                     )
-
                     AgTextField(
-                        label: "端口",
-                        placeholder: "22",
+                        label: "端口", placeholder: "22",
                         text: Binding(
                             get: { jumpPortText },
                             set: { raw in
@@ -284,21 +229,15 @@ struct ServerJumpTabView: View {
                                 onFieldChanged()
                             }
                         ),
-                        monospaced: true,
-                        keyboard: .numberPad
+                        monospaced: true, keyboard: .numberPad
                     )
                     .frame(width: 96)
                 }
 
                 AgTextField(
-                    label: "跳板用户名",
-                    placeholder: "root",
-                    text: Binding(
-                        get: { draft.jumpHost.username },
-                        set: { draft.jumpHost.username = $0; onFieldChanged() }
-                    ),
-                    monospaced: true,
-                    keyboard: .asciiCapable
+                    label: "跳板用户名", placeholder: "root",
+                    text: Binding(get: { draft.jumpHost.username }, set: { draft.jumpHost.username = $0; onFieldChanged() }),
+                    monospaced: true, keyboard: .asciiCapable
                 )
 
                 ServerSectionLabel("认证方式")
@@ -315,12 +254,8 @@ struct ServerJumpTabView: View {
 
                 if draft.jumpHost.authType == .password || draft.jumpHost.authType == .both {
                     AgTextField(
-                        label: "跳板密码",
-                        placeholder: hasSavedPassword ? "留空保持原密码" : "输入密码",
-                        text: Binding(
-                            get: { draft.jumpHost.password },
-                            set: { draft.jumpHost.password = $0; onFieldChanged() }
-                        ),
+                        label: "跳板密码", placeholder: hasSavedPassword ? "留空保持原密码" : "输入密码",
+                        text: Binding(get: { draft.jumpHost.password }, set: { draft.jumpHost.password = $0; onFieldChanged() }),
                         isSecure: true
                     )
                 }
@@ -335,10 +270,7 @@ struct ServerJumpTabView: View {
                 AgCard(padding: 12) {
                     AgSwitchRow(
                         title: "跳板机复用主代理",
-                        isOn: Binding(
-                            get: { draft.jumpHost.useMainProxy },
-                            set: { draft.jumpHost.useMainProxy = $0; onFieldChanged() }
-                        )
+                        isOn: Binding(get: { draft.jumpHost.useMainProxy }, set: { draft.jumpHost.useMainProxy = $0; onFieldChanged() })
                     )
                 }
             }
@@ -357,8 +289,7 @@ struct ServerAdvancedTabView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 10) {
                 AgTextField(
-                    label: "连接超时",
-                    placeholder: "15",
+                    label: "连接超时", placeholder: "15",
                     text: Binding(
                         get: { timeoutText },
                         set: { raw in
@@ -368,13 +299,11 @@ struct ServerAdvancedTabView: View {
                             onFieldChanged()
                         }
                     ),
-                    monospaced: true,
-                    keyboard: .numberPad
+                    monospaced: true, keyboard: .numberPad
                 )
 
                 AgTextField(
-                    label: "心跳间隔",
-                    placeholder: "30",
+                    label: "心跳间隔", placeholder: "30",
                     text: Binding(
                         get: { keepAliveText },
                         set: { raw in
@@ -384,50 +313,54 @@ struct ServerAdvancedTabView: View {
                             onFieldChanged()
                         }
                     ),
-                    monospaced: true,
-                    keyboard: .numberPad
+                    monospaced: true, keyboard: .numberPad
                 )
             }
 
             AgTextField(
-                label: "默认目录",
-                placeholder: "/root",
-                text: Binding(
-                    get: { draft.defaultRemotePath },
-                    set: { draft.defaultRemotePath = $0; onFieldChanged() }
-                ),
-                monospaced: true,
-                keyboard: .URL
+                label: "默认目录", placeholder: "/root",
+                text: Binding(get: { draft.defaultRemotePath }, set: { draft.defaultRemotePath = $0; onFieldChanged() }),
+                monospaced: true, keyboard: .URL
             )
 
             AgTextField(
-                label: "启动命令",
-                placeholder: "选填",
-                text: Binding(
-                    get: { draft.startupCommand },
-                    set: { draft.startupCommand = $0; onFieldChanged() }
-                ),
-                monospaced: true,
-                keyboard: .asciiCapable
+                label: "启动命令", placeholder: "选填",
+                text: Binding(get: { draft.startupCommand }, set: { draft.startupCommand = $0; onFieldChanged() }),
+                monospaced: true, keyboard: .asciiCapable
             )
 
+            AgCard(padding: 12) {
+                VStack(alignment: .leading, spacing: 10) {
+                    AgSwitchRow(
+                        title: "tmux 自动续接",
+                        isOn: Binding(
+                            get: { draft.tmuxAutoAttach },
+                            set: { draft.tmuxAutoAttach = $0; onFieldChanged() }
+                        )
+                    )
+                    if draft.tmuxAutoAttach {
+                        AgTextField(
+                            label: "会话名",
+                            placeholder: "gssh",
+                            text: Binding(
+                                get: { draft.tmuxSessionName },
+                                set: { draft.tmuxSessionName = $0; onFieldChanged() }
+                            ),
+                            monospaced: true,
+                            keyboard: .asciiCapable
+                        )
+                    }
+                }
+            }
+
             AgTextField(
-                label: "备注",
-                placeholder: "选填",
-                text: Binding(
-                    get: { draft.notes },
-                    set: { draft.notes = $0; onFieldChanged() }
-                )
+                label: "备注", placeholder: "选填",
+                text: Binding(get: { draft.notes }, set: { draft.notes = $0; onFieldChanged() })
             )
 
             if !draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                AgSecondaryButton(
-                    title: "清除此主机指纹",
-                    icon: "trash",
-                    tint: AgPalette.red,
-                    action: onClearFingerprint
-                )
-                .padding(.top, 4)
+                AgSecondaryButton(title: "清除此主机指纹", icon: "trash", tint: AgPalette.red, action: onClearFingerprint)
+                    .padding(.top, 4)
             }
         }
     }
@@ -437,9 +370,7 @@ private struct ServerSectionLabel: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundColor(AgPalette.textSecondary)
+        Text(text).font(.system(size: 12.5, weight: .medium)).foregroundColor(AgPalette.textSecondary)
     }
 }
 
