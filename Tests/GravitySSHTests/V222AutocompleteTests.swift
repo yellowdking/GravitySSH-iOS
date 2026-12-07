@@ -19,7 +19,7 @@ final class V222AutocompleteTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-v222-\(tag)",
-            appVersion: "2.2.2",
+            appVersion: "2.3.0",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator()
@@ -418,12 +418,12 @@ final class V222AutocompleteTests: XCTestCase {
         XCTAssertEqual(ctrl1.committedInputLine, "docker ")
         XCTAssertEqual(ctrl2.committedInputLine, "docker ")
 
-        // 5. AutocompletePopupView 5-chip limit & prefix highlight on chained commands, whitespace-normalized history, and quoted paths
-        let fiveSuggestions = (1...6).map { idx in
+        // 5. AutocompletePopupView 8-chip limit & prefix highlight on chained commands, whitespace-normalized history, and quoted paths
+        let manySuggestions = (1...10).map { idx in
             CompletionItem(command: "cmd\(idx)", source: "builtin", insertText: "cmd\(idx) ", score: 100 - idx)
         }
         let popup = AutocompletePopupView(
-            suggestions: fiveSuggestions,
+            suggestions: manySuggestions,
             inputLine: "cmd",
             cursorRow: 2,
             cursorCol: 4,
@@ -435,7 +435,7 @@ final class V222AutocompleteTests: XCTestCase {
             onSelect: { _ in },
             onDismiss: {}
         )
-        XCTAssertEqual(popup.topItems.count, 5)
+        XCTAssertEqual(popup.topItems.count, 8)
 
         // Chained command prefix highlight: `cd /tmp && doc` matching `docker` highlights 3 chars ("doc")
         let chainedItem = CompletionItem(command: "docker", source: "builtin", insertText: "cd /tmp && docker ")
