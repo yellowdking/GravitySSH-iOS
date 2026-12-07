@@ -95,7 +95,9 @@ struct TunnelView: Codable, Identifiable, Equatable, Hashable, Sendable {
     }
 
     var endpointSummary: String {
-        let listen = listenAddr.isEmpty ? "\(bindHost.isEmpty ? "127.0.0.1" : bindHost):\(listenPort)" : listenAddr
+        let hostText = bindHost.isEmpty ? "127.0.0.1" : bindHost
+        let fallbackListen = listenPort == 0 ? "\(hostText):随机" : "\(hostText):\(listenPort)"
+        let listen = listenAddr.isEmpty ? fallbackListen : listenAddr
         if mode.lowercased() == "dynamic" {
             return targetAddr.isEmpty ? listen : "\(listen) → \(targetAddr)"
         }
