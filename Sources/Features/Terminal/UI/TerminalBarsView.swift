@@ -92,11 +92,16 @@ struct TerminalToolbarView: View {
     let showMoreKeys: Bool
     let ctrlActive: Bool
     let altActive: Bool
+    let canBroadcast: Bool
+    let broadcastEnabled: Bool
     let onOpenSftp: () -> Void
+    let onOpenOps: () -> Void
+    let onOpenTunnels: () -> Void
     let onOpenQuickDrawer: (Int) -> Void
     let onPaste: () -> Void
     let onToggleSearch: () -> Void
     let onToggleMonitor: () -> Void
+    let onToggleBroadcast: () -> Void
     let onReconnect: () -> Void
     let onDisconnect: () -> Void
     let onToggleKeyboard: () -> Void
@@ -139,6 +144,7 @@ struct TerminalToolbarView: View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 iconButton("folder", tint: AgPalette.cyan, action: onOpenSftp)
+                iconButton("point.3.connected.trianglepath.dotted", tint: AgPalette.cyan, action: onOpenTunnels)
                 iconButton("bolt.fill", tint: AgPalette.indigoLight) { onOpenQuickDrawer(0) }
                 iconButton("clock.arrow.circlepath", tint: AgPalette.textSecondary) { onOpenQuickDrawer(2) }
                 iconButton("doc.on.clipboard", tint: AgPalette.textPrimary, action: onPaste)
@@ -158,39 +164,43 @@ struct TerminalToolbarView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     pillButton(
-                        icon: "keyboard",
-                        dotColor: nil,
-                        text: "键盘",
-                        active: keyboardVisible,
-                        activeColor: AgPalette.cyan,
-                        action: onToggleKeyboard
+                        icon: "keyboard", dotColor: nil, text: "键盘",
+                        active: keyboardVisible, activeColor: AgPalette.cyan, action: onToggleKeyboard
+                    )
+
+                    if canBroadcast {
+                        pillButton(
+                            icon: "dot.radiowaves.left.and.right", dotColor: nil, text: "广播",
+                            active: broadcastEnabled, activeColor: AgPalette.amber, action: onToggleBroadcast
+                        )
+                    }
+
+                    pillButton(
+                        icon: "gauge.with.needle", dotColor: nil, text: "运维",
+                        active: false, activeColor: AgPalette.cyan, action: onOpenOps
                     )
 
                     pillButton(
-                        icon: nil,
-                        dotColor: cursorModeEffective ? AgPalette.cyan : AgPalette.textMuted,
-                        text: touchModeLabel,
-                        active: cursorModeEffective,
-                        activeColor: AgPalette.indigo,
+                        icon: "point.3.connected.trianglepath.dotted", dotColor: nil, text: "隧道",
+                        active: false, activeColor: AgPalette.cyan, action: onOpenTunnels
+                    )
+
+                    pillButton(
+                        icon: nil, dotColor: cursorModeEffective ? AgPalette.cyan : AgPalette.textMuted,
+                        text: touchModeLabel, active: cursorModeEffective, activeColor: AgPalette.indigo,
                         action: onCycleTouchMode
                     )
 
                     pillButton(
-                        icon: nil,
-                        dotColor: sensitivityColor,
-                        text: "速度: \(touchSensitivity.label)",
-                        active: false,
-                        activeColor: sensitivityColor,
-                        action: onCycleTouchSensitivity
+                        icon: nil, dotColor: sensitivityColor, text: "速度: \(touchSensitivity.label)",
+                        active: false, activeColor: sensitivityColor, action: onCycleTouchSensitivity
                     )
 
                     pillButton(
                         icon: nil,
                         dotColor: (ctrlActive || altActive) ? AgPalette.cyan : (showMoreKeys ? AgPalette.indigoLight : AgPalette.textMuted),
-                        text: fnPillTitle,
-                        active: showMoreKeys || ctrlActive || altActive,
-                        activeColor: AgPalette.indigo,
-                        action: onToggleMoreKeys
+                        text: fnPillTitle, active: showMoreKeys || ctrlActive || altActive,
+                        activeColor: AgPalette.indigo, action: onToggleMoreKeys
                     )
                 }
                 .padding(.horizontal, 8)
@@ -329,6 +339,7 @@ struct TerminalSearchBarView: View {
 
 struct MonitorBarView: View {
     let metrics: HostMetrics
+    var onTap: (() -> Void)? = nil
 
     var body: some View {
         if metrics.supported {
@@ -356,6 +367,13 @@ struct MonitorBarView: View {
                 .padding(.vertical, 4)
             }
             .background(AgPalette.card)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let onTap {
+                    AgHaptics.lightTap()
+                    onTap()
+                }
+            }
         }
     }
 
