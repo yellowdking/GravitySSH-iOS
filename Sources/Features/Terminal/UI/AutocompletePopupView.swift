@@ -68,12 +68,15 @@ struct AutocompletePopupView: View {
             return ("快捷", AgPalette.violet)
         case "history", "history_local":
             return ("历史", AgPalette.textMuted)
+        case "builtin", "remote_bin":
+            return ("命令", AgPalette.indigoLight)
         default:
             break
         }
 
         let cat = item.category.trimmingCharacters(in: .whitespacesAndNewlines)
         let desc = item.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cat == "命令" || cat == "远端命令" || cat == "目录上下文" { return ("命令", AgPalette.indigoLight) }
         if cat == "目录" { return ("目录", AgPalette.cyan) }
         if cat == "文件" { return ("文件", AgPalette.green) }
         if cat == "容器" || desc.contains("容器") { return ("容器", AgPalette.cyan) }
