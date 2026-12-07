@@ -41,6 +41,7 @@ struct SftpEntryRowView: View {
     let onPrimaryTap: () -> Void
     let onEdit: () -> Void
     let onDownload: () -> Void
+    let onPeerTransfer: () -> Void
     let onRename: () -> Void
     let onChmod: () -> Void
     let onCompress: () -> Void
@@ -120,6 +121,7 @@ struct SftpEntryRowView: View {
             Button(action: onEdit) { Label("编辑文本", systemImage: "pencil.and.outline") }
         }
         Button(action: onDownload) { Label("导出", systemImage: "square.and.arrow.down") }
+        Button(action: onPeerTransfer) { Label("跨机传输", systemImage: "arrow.left.arrow.right") }
         Button(action: onRename) { Label("重命名", systemImage: "character.cursor.ibeam") }
         Button(action: onChmod) { Label("权限修改", systemImage: "lock.shield") }
         Button(action: onCompress) { Label("打包压缩", systemImage: "archivebox") }
@@ -411,14 +413,8 @@ struct SftpUploadDocumentPicker: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
         let onPicked: ([URL]) -> Void
-
-        init(onPicked: @escaping ([URL]) -> Void) {
-            self.onPicked = onPicked
-        }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            onPicked(urls)
-        }
+        init(onPicked: @escaping ([URL]) -> Void) { self.onPicked = onPicked }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onPicked(urls) }
     }
 }
 
@@ -434,8 +430,7 @@ struct SftpActivityShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {
-        if let pop = uiViewController.popoverPresentationController,
-           pop.sourceView == nil || pop.sourceView?.window == nil {
+        if let pop = uiViewController.popoverPresentationController, pop.sourceView == nil || pop.sourceView?.window == nil {
             Self.configurePopover(uiViewController)
         }
     }
