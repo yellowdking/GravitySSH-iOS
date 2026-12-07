@@ -3,6 +3,7 @@ import SwiftUI
 enum SettingsRoute: Hashable {
     case sync
     case keys
+    case tunnels
     case shortcuts
 }
 
@@ -49,12 +50,15 @@ enum RelayDisplayFormatter {
 }
 
 struct SettingsView: View {
+    @EnvironmentObject private var app: AppCoordinator
     @EnvironmentObject private var sync: SyncStore
     @EnvironmentObject private var tools: ToolsStore
+    @EnvironmentObject private var tunnelsStore: TunnelsStore
     @EnvironmentObject private var settingsStore: SettingsStore
     @Environment(\.openURL) private var openURL
     @State private var fontSizeDraft: Double = 14
     @State private var isDraggingFontSlider = false
+    @State private var showBatchSheet = false
 
     private var syncSubtitle: String {
         switch sync.syncOverview.relay.mode {
@@ -73,8 +77,12 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = settingsStore.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.1.0" }
+        if trimmed.isEmpty { return "v2.2.0" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
+    }
+
+    private var tunnelBadgeText: String? {
+        tunnelsStore.runningCount > 0 ? "\(tunnelsStore.runningCount)" : nil
     }
 
     var body: some View {
@@ -83,6 +91,7 @@ struct SettingsView: View {
                 VStack(spacing: 12) {
                     navigationCardsSection
                     SettingsSecurityCard()
+                    SnapshotsSectionView()
                     touchCursorCard
                     terminalDisplayCard
                     updateCheckCard
@@ -103,11 +112,18 @@ struct SettingsView: View {
                 case .keys:
                     KeyVaultView()
                         .toolbar(.hidden, for: .tabBar)
+                case .tunnels:
+                    TunnelsView()
+                        .toolbar(.hidden, for: .tabBar)
                 case .shortcuts:
                     ShortcutCenterView()
                         .toolbar(.hidden, for: .tabBar)
                 }
             }
+        }
+        .sheet(isPresented: $showBatchSheet) {
+            BatchExecSheet()
+                .injectStores(app)
         }
         .onAppear {
             fontSizeDraft = Double(settingsStore.settings.terminalFontSize)
@@ -139,6 +155,32 @@ struct SettingsView: View {
                     tint: AgPalette.indigo,
                     borderColor: AgPalette.border,
                     title: "密钥",
+                    subtitle: nil,
+                    badgeText: nil
+                )
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink(value: SettingsRoute.tunnels) {
+                SettingsNavCardRow(
+                    icon: "point.3.connected.trianglepath.dotted",
+                    tint: AgPalette.cyan,
+                    borderColor: AgPalette.border,
+                    title: "隧道",
+                    subtitle: tunnelsStore.tunnels.isEmpty ? nil : "\(tunnelsStore.tunnels.count) 条规则",
+                    badgeText: tunnelBadgeText
+                )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                showBatchSheet = true
+            } label: {
+                SettingsNavCardRow(
+                    icon: "square.stack.3d.up.fill",
+                    tint: AgPalette.indigoLight,
+                    borderColor: AgPalette.border,
+                    title: "批量执行",
                     subtitle: nil,
                     badgeText: nil
                 )
