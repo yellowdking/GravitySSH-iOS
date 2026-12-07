@@ -17,10 +17,14 @@ enum KeywordHighlighter {
         options: [.caseInsensitive]
     )
 
-    private static let red = "\u{1B}[38;5;203m"
-    private static let amber = "\u{1B}[38;5;221m"
-    private static let green = "\u{1B}[38;5;114m"
-    private static let cyan = "\u{1B}[38;5;117m"
+    private static let darkRed = "\u{1B}[38;5;203m"
+    private static let darkAmber = "\u{1B}[38;5;221m"
+    private static let darkGreen = "\u{1B}[38;5;114m"
+    private static let darkCyan = "\u{1B}[38;5;117m"
+    private static let lightRed = "\u{1B}[31m"
+    private static let lightAmber = "\u{1B}[33m"
+    private static let lightGreen = "\u{1B}[32m"
+    private static let lightCyan = "\u{1B}[36m"
     private static let fgReset = "\u{1B}[39m"
     private static let maxPendingEsc = 512
 
@@ -248,17 +252,18 @@ enum KeywordHighlighter {
     }
 
     private static func pickColor(_ token: String) -> String {
+        let isLight = AgPalette.currentSkin.isLight
         let lower = token.lowercased()
         if let first = lower.first, first.isNumber {
-            return cyan
+            return isLight ? lightCyan : darkCyan
         }
         if lower == "passed" || lower.hasPrefix("ok") || lower.hasPrefix("su") || lower.hasPrefix("he") || lower.hasPrefix("active") {
-            return green
+            return isLight ? lightGreen : darkGreen
         }
         if lower == "deprecated" || lower.hasPrefix("w") || lower.hasPrefix("ti") || lower.hasPrefix("re") {
-            return amber
+            return isLight ? lightAmber : darkAmber
         }
-        return red
+        return isLight ? lightRed : darkRed
     }
 
     private static func updateFgColorState(current: Bool, seq: String) -> Bool {
