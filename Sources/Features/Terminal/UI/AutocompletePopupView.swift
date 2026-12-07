@@ -15,14 +15,21 @@ struct AutocompletePopupView: View {
 
     private static let hiddenDescSources: Set<String> = ["dir", "file", "history", "history_local"]
 
-    private var topItems: [CompletionItem] {
-        Array(suggestions.prefix(3))
+    var topItems: [CompletionItem] {
+        Array(suggestions.prefix(5))
     }
 
     var body: some View {
         let items = topItems
         if !items.isEmpty, canvasSize.width > 0, canvasSize.height > 0 {
-            let popupHeight: CGFloat = 26 + CGFloat(items.count) * 40 + 6
+            let rowHeight: CGFloat = 40
+            let headerHeight: CGFloat = 26
+            let fullRowsHeight = CGFloat(items.count) * rowHeight + CGFloat(max(0, items.count - 1))
+            let maxAvailableHeight = max(headerHeight + rowHeight + 6, min(headerHeight + 3 * rowHeight + 18, canvasSize.height - 16))
+            let maxListHeight = max(rowHeight, maxAvailableHeight - headerHeight - 6)
+            let listHeight = min(fullRowsHeight, maxListHeight)
+            let needsScroll = fullRowsHeight > listHeight + 0.5
+            let popupHeight = headerHeight + listHeight + 6
             let popupWidth = min(280, max(180, canvasSize.width - 16))
             let gap: CGFloat = 6
             let margin: CGFloat = 8
@@ -51,24 +58,20 @@ struct AutocompletePopupView: View {
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 4)
-                .frame(height: 26)
+                .frame(height: headerHeight)
 
-                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                    if idx > 0 {
-                        Divider()
-                            .overlay(AgPalette.border)
+                if needsScroll {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        rowsStack(items)
                     }
-                    AutocompleteRowButton(
-                        item: item,
-                        prefixText: resolvePrefix(for: item),
-                        hideDesc: Self.hiddenDescSources.contains(item.source)
-                    ) {
-                        AgHaptics.selectionTick()
-                        onSelect(item)
-                    }
+                    .frame(height: listHeight)
+                } else {
+                    rowsStack(items)
+                        .frame(height: listHeight)
                 }
             }
-            .frame(width: popupWidth)
+            .padding(.bottom, 6)
+            .frame(width: popupWidth, height: popupHeight)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(AgPalette.card.opacity(0.96))
@@ -82,27 +85,249 @@ struct AutocompletePopupView: View {
         }
     }
 
-    private func resolvePrefix(for item: CompletionItem) -> String {
-        let trimmedStart = inputLine.drop(while: \.isWhitespace)
-        if item.source == "history" || item.source == "history_local" {
-            return String(trimmedStart)
-        }
-        if inputLine.last?.isWhitespace == true {
-            return ""
-        }
-        let lastToken = inputLine.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
-        if item.source == "dir" || item.source == "file" {
-            if let slash = lastToken.lastIndex(of: "/") {
-                return String(lastToken[lastToken.index(after: slash)...])
+    @ViewBuilder
+    private func rowsStack(_ items: [CompletionItem]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                if idx > 0 {
+                    Divider()
+                        .overlay(AgPalette.border)
+                }
+                AutocompleteRowButton(
+                    item: item,
+                    matchedCount: Self.matchedPrefixCharacterCount(inputLine: inputLine, item: item),
+                    hideDesc: Self.hiddenDescSources.contains(item.source)
+                ) {
+                    AgHaptics.selectionTick()
+                    onSelect(item)
+                }
             }
         }
-        return lastToken
+    }
+
+    static func matchedPrefixCharacterCount(inputLine: String, item: CompletionItem) -> Int {
+        guard !item.command.isEmpty else { return 0 }
+        let parsed = parseActiveShellSegment(inputLine)
+        if item.source == "history" || item.source == "history_local" {
+            let fullTrimmed = String(inputLine.drop(while: { $0 == " " || $0 == "\t" }))
+            if let len = normalizedWhitespaceMatchCount(command: item.command, query: fullTrimmed), len > 0 {
+                return len
+            }
+            if !parsed.segPrefix.trimmingCharacters(in: .whitespaces).isEmpty {
+                let segTrimmed = String(parsed.activeSeg.drop(while: { $0 == " " || $0 == "\t" }))
+                if let len = normalizedWhitespaceMatchCount(command: item.command, query: segTrimmed), len > 0 {
+                    return len
+                }
+            }
+            return 0
+        }
+
+        if parsed.endsWithSpace {
+            return 0
+        }
+        let unquotedLast = parsed.lastTokenUnquoted
+        guard !unquotedLast.isEmpty else { return 0 }
+
+        let targetPrefix: String
+        if item.source == "dir" || item.source == "file" {
+            if item.command == "~/" && unquotedLast == "~" {
+                targetPrefix = "~"
+            } else if let slash = unquotedLast.lastIndex(of: "/") {
+                targetPrefix = String(unquotedLast[unquotedLast.index(after: slash)...])
+            } else {
+                targetPrefix = unquotedLast
+            }
+        } else {
+            targetPrefix = unquotedLast
+        }
+
+        guard !targetPrefix.isEmpty,
+              item.command.lowercased().hasPrefix(targetPrefix.lowercased()) else {
+            return 0
+        }
+        return min(targetPrefix.count, item.command.count)
+    }
+
+    private struct ActiveShellParse {
+        let segPrefix: String
+        let activeSeg: String
+        let lastTokenUnquoted: String
+        let endsWithSpace: Bool
+    }
+
+    private static func parseActiveShellSegment(_ line: String) -> ActiveShellParse {
+        let chars = Array(line)
+        let n = chars.count
+        var segStart = 0
+        var inLeadingWS = true
+        var inTok = false
+        var endsWithSpace = false
+        var quote: Character? = nil
+        var curUnquoted = ""
+        var lastUnquoted = ""
+
+        func flushTok() {
+            if inTok {
+                lastUnquoted = curUnquoted
+                curUnquoted = ""
+                inTok = false
+                quote = nil
+            }
+        }
+
+        func resetSeg(next: Int) {
+            curUnquoted = ""
+            lastUnquoted = ""
+            inTok = false
+            quote = nil
+            segStart = next
+            inLeadingWS = true
+            endsWithSpace = false
+        }
+
+        var i = 0
+        while i < n {
+            let c = chars[i]
+            if let q = quote {
+                if c == q {
+                    quote = nil
+                } else if q == "\"" && c == "\\" && i + 1 < n && "\\\"$`".contains(chars[i + 1]) {
+                    i += 1
+                    curUnquoted.append(chars[i])
+                } else {
+                    curUnquoted.append(c)
+                }
+                i += 1
+                continue
+            }
+
+            if (c == "&" || c == "|") && i + 1 < n && (chars[i + 1] == c || (c == "|" && chars[i + 1] == "&")) {
+                resetSeg(next: i + 2)
+                i += 2
+                continue
+            }
+            if c == ";" || c == "|" || (c == "&" && (i == 0 || (chars[i - 1] != ">" && chars[i - 1] != "<")) && (i + 1 >= n || chars[i + 1] != ">")) {
+                resetSeg(next: i + 1)
+                i += 1
+                continue
+            }
+
+            if c == " " || c == "\t" {
+                if inLeadingWS {
+                    segStart = i + 1
+                    i += 1
+                    continue
+                }
+                if inTok {
+                    flushTok()
+                }
+                endsWithSpace = true
+                i += 1
+                continue
+            }
+
+            inLeadingWS = false
+            endsWithSpace = false
+            if !inTok {
+                inTok = true
+                curUnquoted = ""
+            }
+            if c == "'" || c == "\"" {
+                quote = c
+            } else if c == "\\" {
+                if i + 1 < n {
+                    i += 1
+                    curUnquoted.append(chars[i])
+                }
+            } else {
+                curUnquoted.append(c)
+            }
+            i += 1
+        }
+        if inTok {
+            flushTok()
+        }
+        let segPrefix = segStart > 0 ? String(chars[0..<segStart]) : ""
+        let activeSeg = segStart < n ? String(chars[segStart..<n]) : ""
+        return ActiveShellParse(
+            segPrefix: segPrefix,
+            activeSeg: activeSeg,
+            lastTokenUnquoted: lastUnquoted,
+            endsWithSpace: endsWithSpace
+        )
+    }
+
+    /// Matches `query` against `command` with unquoted whitespace runs collapsed, returning how many `Character`s
+    /// from the beginning of `command` correspond to `query`.
+    private static func normalizedWhitespaceMatchCount(command: String, query: String) -> Int? {
+        guard !query.isEmpty else { return nil }
+        let cmdChars = Array(command)
+        let qChars = Array(query)
+        var ci = 0
+        var qi = 0
+        var cQuote: Character? = nil
+        var qQuote: Character? = nil
+        var cEsc = false
+        var qEsc = false
+
+        // Skip leading unquoted whitespace
+        while ci < cmdChars.count && (cmdChars[ci] == " " || cmdChars[ci] == "\t") { ci += 1 }
+        while qi < qChars.count && (qChars[qi] == " " || qChars[qi] == "\t") { qi += 1 }
+        if qi >= qChars.count { return nil }
+
+        while qi < qChars.count {
+            let qc = qChars[qi]
+            if !qEsc && qQuote == nil && (qc == " " || qc == "\t") {
+                while qi < qChars.count && (qChars[qi] == " " || qChars[qi] == "\t") { qi += 1 }
+                guard ci < cmdChars.count && !cEsc && cQuote == nil && (cmdChars[ci] == " " || cmdChars[ci] == "\t") else {
+                    return nil
+                }
+                if qi >= qChars.count {
+                    // Query ended with trailing whitespace: highlight through the first whitespace char in command
+                    return min(cmdChars.count, ci + 1)
+                }
+                while ci < cmdChars.count && (cmdChars[ci] == " " || cmdChars[ci] == "\t") { ci += 1 }
+                continue
+            }
+
+            guard ci < cmdChars.count else { return nil }
+            let cc = cmdChars[ci]
+            if String(cc).lowercased() != String(qc).lowercased() {
+                return nil
+            }
+
+            if qEsc {
+                qEsc = false
+            } else if let qq = qQuote {
+                if qq == "\"" && qc == "\\" { qEsc = true }
+                else if qc == qq { qQuote = nil }
+            } else if qc == "\\" {
+                qEsc = true
+            } else if qc == "'" || qc == "\"" {
+                qQuote = qc
+            }
+
+            if cEsc {
+                cEsc = false
+            } else if let cq = cQuote {
+                if cq == "\"" && cc == "\\" { cEsc = true }
+                else if cc == cq { cQuote = nil }
+            } else if cc == "\\" {
+                cEsc = true
+            } else if cc == "'" || cc == "\"" {
+                cQuote = cc
+            }
+
+            qi += 1
+            ci += 1
+        }
+        return ci
     }
 }
 
 private struct AutocompleteRowButton: View {
     let item: CompletionItem
-    let prefixText: String
+    let matchedCount: Int
     let hideDesc: Bool
     let action: () -> Void
 
@@ -142,8 +367,8 @@ private struct AutocompleteRowButton: View {
     }
 
     private var highlightedCommandText: Text {
-        if !prefixText.isEmpty, item.command.lowercased().hasPrefix(prefixText.lowercased()) {
-            let count = min(prefixText.count, item.command.count)
+        if matchedCount > 0 {
+            let count = min(matchedCount, item.command.count)
             let splitIdx = item.command.index(item.command.startIndex, offsetBy: count)
             let head = String(item.command[..<splitIdx])
             let tail = String(item.command[splitIdx...])
