@@ -329,9 +329,17 @@ final class AppCoordinator: ObservableObject {
 
 struct StoreInjection: ViewModifier {
     let app: AppCoordinator
+    @ObservedObject private var settingsStore: SettingsStore
+
+    init(app: AppCoordinator) {
+        self.app = app
+        self._settingsStore = ObservedObject(wrappedValue: app.settings)
+    }
 
     func body(content: Content) -> some View {
         content
+            .id(settingsStore.activeSkin)
+            .preferredColorScheme(settingsStore.activeSkin.isLight ? .light : .dark)
             .environmentObject(app)
             .environmentObject(app.toast)
             .environmentObject(app.router)
