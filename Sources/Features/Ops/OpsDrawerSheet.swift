@@ -5,6 +5,7 @@ private enum OpsTab: Int, Hashable {
     case ports = 0
     case processes = 1
     case containers = 2
+    case setip = 3
 }
 
 private struct ContainerLogsItem: Identifiable {
@@ -23,6 +24,7 @@ struct OpsDrawerSheet: View {
 
     @State private var selectedTab: OpsTab = .ports
     @State private var searchText: String = ""
+    @State private var proxyPullImageDraft: String = ""
     @State private var killingProcess: ProcessItem?
     @State private var logsItem: ContainerLogsItem?
     @State private var loadingLogsId: String?
@@ -32,7 +34,7 @@ struct OpsDrawerSheet: View {
     }
 
     private var isLoading: Bool {
-        ops.isLoading(session.sessionId)
+        ops.isLoading(session.sessionId) || (selectedTab == .setip && ops.setipLoadingSessions.contains(session.sessionId))
     }
 
     private var query: String {
@@ -69,6 +71,10 @@ struct OpsDrawerSheet: View {
         }
     }
 
+    private var customImagePullKey: String {
+        "\(session.sessionId)|__custom__"
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -78,40 +84,43 @@ struct OpsDrawerSheet: View {
                         options: [
                             (.ports, "端口 \(snap.ports.count)"),
                             (.processes, "进程 \(snap.processes.count)"),
-                            (.containers, "容器 \(snap.containers.count)")
+                            (.containers, "容器 \(snap.containers.count)"),
+                            (.setip, "区域限制")
                         ]
                     )
 
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13))
-                            .foregroundColor(AgPalette.textMuted)
-                        TextField("搜索", text: $searchText)
-                            .font(.system(size: 13.5))
-                            .foregroundColor(AgPalette.textPrimary)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled(true)
-                        if !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 13.5))
-                                    .foregroundColor(AgPalette.textMuted)
+                    if selectedTab != .setip {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 13))
+                                .foregroundColor(AgPalette.textMuted)
+                            TextField("搜索", text: $searchText)
+                                .font(.system(size: 13.5))
+                                .foregroundColor(AgPalette.textPrimary)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled(true)
+                            if !searchText.isEmpty {
+                                Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13.5))
+                                        .foregroundColor(AgPalette.textMuted)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(AgPalette.bg))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(AgPalette.border, lineWidth: 1))
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(AgPalette.bg))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(AgPalette.border, lineWidth: 1))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(AgPalette.surface)
 
-                if let err = ops.lastErrorBySession[session.sessionId], !err.isEmpty {
+                if selectedTab != .setip, let err = ops.lastErrorBySession[session.sessionId], !err.isEmpty {
                     AgBanner(text: err, color: AgPalette.red)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
@@ -131,7 +140,13 @@ struct OpsDrawerSheet: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        Task { await ops.inspect(sessionId: session.sessionId, section: "all") }
+                        Task {
+                            if selectedTab == .setip {
+                                await ops.loadSetipState(sessionId: session.sessionId, serverId: session.serverId)
+                            } else {
+                                await ops.inspect(sessionId: session.sessionId, section: "all")
+                            }
+                        }
                     } label: {
                         if isLoading {
                             ProgressView()
@@ -201,15 +216,89 @@ struct OpsDrawerSheet: View {
                 scrollCards(items: filteredProcesses, row: processRow)
             }
         case .containers:
-            if isLoading && snap.containers.isEmpty {
-                loadingPlaceholder
-            } else if filteredContainers.isEmpty {
-                AgEmptyState(
-                    icon: "shippingbox",
-                    title: snap.containers.isEmpty ? (snap.dockerAvailable ? "暂无容器" : "未检测到容器") : "无匹配项"
+            containersTabContent
+        case .setip:
+            OpsSetipTabView(session: session)
+        }
+    }
+
+    private var containersTabContent: some View {
+        ScrollView {
+            LazyVStack(spacing: 9) {
+                proxyPullBarCard
+
+                if let prog = ops.proxyPullProgressBySession[session.sessionId], !prog.done {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: AgPalette.cyan))
+                            .scaleEffect(0.75)
+                        Text(prog.message.isEmpty ? "拉取镜像 \(prog.percent)%" : prog.message)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(AgPalette.cyan)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(AgPalette.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(AgPalette.cyan.opacity(0.35), lineWidth: 1)
+                    )
+                }
+
+                if isLoading && snap.containers.isEmpty {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: AgPalette.cyan))
+                        .padding(.top, 36)
+                } else if filteredContainers.isEmpty {
+                    AgEmptyState(
+                        icon: "shippingbox",
+                        title: snap.containers.isEmpty ? (snap.dockerAvailable ? "暂无容器" : "未检测到容器") : "无匹配项"
+                    )
+                } else {
+                    ForEach(filteredContainers) { item in
+                        containerRow(item)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 24)
+        }
+        .refreshable {
+            await ops.inspect(sessionId: session.sessionId, section: "all")
+        }
+    }
+
+    private var proxyPullBarCard: some View {
+        let isPullingCustom = ops.proxyPullingKeys.contains(customImagePullKey)
+        return AgCard(padding: 10) {
+            HStack(spacing: 8) {
+                AgTextField(
+                    label: "",
+                    placeholder: "镜像名称",
+                    text: $proxyPullImageDraft,
+                    monospaced: true,
+                    keyboard: .asciiCapable
                 )
-            } else {
-                scrollCards(items: filteredContainers, row: containerRow)
+
+                AgSecondaryButton(
+                    title: "代理拉取",
+                    tint: AgPalette.cyan,
+                    isLoading: isPullingCustom
+                ) {
+                    let targetImage = proxyPullImageDraft
+                    Task {
+                        if await ops.proxyPullImage(sessionId: session.sessionId, image: targetImage, key: customImagePullKey) {
+                            proxyPullImageDraft = ""
+                        }
+                    }
+                }
+                .frame(width: 96)
             }
         }
     }
@@ -296,7 +385,9 @@ struct OpsDrawerSheet: View {
     }
 
     private func containerRow(_ item: DockerContainerItem) -> some View {
-        let busy = ops.busyContainerIds.contains(item.id)
+        let pullKey = "\(session.sessionId)|\(item.id)"
+        let proxyPulling = ops.proxyPullingKeys.contains(pullKey)
+        let busy = ops.busyContainerIds.contains(item.id) || proxyPulling
         let running = item.isRunning
         return AgCard(padding: 12) {
             VStack(alignment: .leading, spacing: 7) {
@@ -361,6 +452,24 @@ struct OpsDrawerSheet: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(busy)
+
+                    if !item.image.isEmpty {
+                        Button {
+                            Task {
+                                await ops.proxyPullImage(
+                                    sessionId: session.sessionId,
+                                    image: item.image,
+                                    key: pullKey
+                                )
+                            }
+                        } label: {
+                            Text("代理更新")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(AgPalette.indigoLight)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                    }
 
                     Spacer()
                 }
