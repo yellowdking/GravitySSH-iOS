@@ -123,7 +123,10 @@ extension GravityCoreBridge {
         case "getSettings":
             return try ok(stub.settings)
         case "saveSettings":
-            if let s = try? JSONDecoder().decode(AppSettings.self, from: pData) { stub.settings = s }
+            if var s = try? JSONDecoder().decode(AppSettings.self, from: pData) {
+                s.theme = AgSkin.from(s.theme).rawValue
+                stub.settings = s
+            }
             return try ok(stub.settings)
         case "listServers":
             return try ok(stub.servers)
