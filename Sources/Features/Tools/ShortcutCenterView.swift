@@ -68,7 +68,7 @@ struct ShortcutCenterView: View {
 
             tabContent
         }
-        .background(AgPalette.bg.ignoresSafeArea())
+        .background(AgWorkspaceBackgroundView())
         .navigationTitle("快捷")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
