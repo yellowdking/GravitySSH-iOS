@@ -83,7 +83,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = settingsStore.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.3.0" }
+        if trimmed.isEmpty { return "v2.4.0" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
@@ -95,6 +95,7 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
+                    appearanceSkinCard
                     navigationCardsSection
                     appProxyCard
                     SettingsSecurityCard()
@@ -108,7 +109,7 @@ struct SettingsView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 28)
             }
-            .background(AgPalette.bg.ignoresSafeArea())
+            .background(AgWorkspaceBackgroundView(skin: settingsStore.activeSkin))
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -147,6 +148,76 @@ struct SettingsView: View {
         .onChange(of: settingsStore.settings.terminalFontSize) { newValue in
             if !isDraggingFontSlider {
                 fontSizeDraft = Double(newValue)
+            }
+        }
+    }
+
+    private var appearanceSkinCard: some View {
+        AgCard {
+            VStack(alignment: .leading, spacing: 11) {
+                Text("外观皮肤")
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundColor(AgPalette.textPrimary)
+
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 9),
+                        GridItem(.flexible(), spacing: 9)
+                    ],
+                    spacing: 9
+                ) {
+                    ForEach(AgSkin.allCases, id: \.self) { skin in
+                        let isSelected = settingsStore.activeSkin == skin
+                        let swatches = skin.swatchColors
+                        Button {
+                            guard settingsStore.activeSkin != skin else { return }
+                            AgHaptics.selectionTick()
+                            settingsStore.selectSkin(skin)
+                        } label: {
+                            HStack(spacing: 8) {
+                                HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(swatches.bg)
+                                        .frame(width: 11, height: 11)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(AgPalette.borderStrong, lineWidth: 0.8)
+                                        )
+                                    Circle()
+                                        .fill(swatches.primary)
+                                        .frame(width: 11, height: 11)
+                                    Circle()
+                                        .fill(swatches.accent)
+                                        .frame(width: 11, height: 11)
+                                }
+
+                                Text(skin.label)
+                                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                                    .foregroundColor(isSelected ? AgPalette.textPrimary : AgPalette.textSecondary)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 0)
+
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(AgPalette.indigo)
+                                }
+                            }
+                            .padding(.horizontal, 11)
+                            .frame(height: 44)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? AgPalette.indigo.opacity(skin.isLight ? 0.10 : 0.18) : AgPalette.cardElevated)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isSelected ? AgPalette.indigo : AgPalette.border, lineWidth: isSelected ? 1.4 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
     }
