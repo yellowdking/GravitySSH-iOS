@@ -18,7 +18,7 @@ struct TunnelEditorSheet: View {
         self.initial = initial
         self.isNew = isNew
         _draft = State(initialValue: initial)
-        _listenPortText = State(initialValue: initial.listenPort > 0 ? String(initial.listenPort) : "8080")
+        _listenPortText = State(initialValue: initial.listenPort >= 0 ? String(initial.listenPort) : "8080")
         _targetPortText = State(initialValue: initial.targetPort > 0 ? String(initial.targetPort) : "80")
     }
 
@@ -72,6 +72,9 @@ struct TunnelEditorSheet: View {
                                 get: { selectedMode },
                                 set: { mode in
                                     draft.mode = mode.rawValue
+                                    if mode == .remote && listenPortText.trimmingCharacters(in: .whitespaces) == "0" {
+                                        listenPortText = "8080"
+                                    }
                                     errorMessage = nil
                                 }
                             ),
@@ -79,7 +82,7 @@ struct TunnelEditorSheet: View {
                         )
                     }
 
-                    HStack(spacing: 10) {
+                    HStack(alignment: .bottom, spacing: 10) {
                         AgTextField(
                             label: "绑定地址",
                             placeholder: "127.0.0.1",
@@ -88,20 +91,36 @@ struct TunnelEditorSheet: View {
                             keyboard: .URL
                         )
 
-                        AgTextField(
-                            label: "监听端口",
-                            placeholder: "8080",
-                            text: Binding(
-                                get: { listenPortText },
-                                set: { raw in
-                                    listenPortText = String(raw.filter(\.isNumber).prefix(5))
-                                    errorMessage = nil
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("监听端口")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(AgPalette.textSecondary)
+                                if selectedMode != .remote {
+                                    Button("随机") {
+                                        listenPortText = "0"
+                                        errorMessage = nil
+                                    }
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(listenPortText == "0" ? AgPalette.green : AgPalette.cyan)
                                 }
-                            ),
-                            monospaced: true,
-                            keyboard: .numberPad
-                        )
-                        .frame(width: 104)
+                            }
+
+                            AgTextField(
+                                label: "",
+                                placeholder: selectedMode == .remote ? "8080" : "0",
+                                text: Binding(
+                                    get: { listenPortText },
+                                    set: { raw in
+                                        listenPortText = String(raw.filter(\.isNumber).prefix(5))
+                                        errorMessage = nil
+                                    }
+                                ),
+                                monospaced: true,
+                                keyboard: .numberPad
+                            )
+                        }
+                        .frame(width: 112)
                     }
 
                     if selectedMode != .dynamic {
@@ -172,8 +191,9 @@ struct TunnelEditorSheet: View {
             errorMessage = "请选择主机"
             return
         }
-        guard let lPort = Int(listenPortText.trimmingCharacters(in: .whitespaces)), (1...65535).contains(lPort) else {
-            errorMessage = "监听端口范围 1-65535"
+        let minListenPort = (selectedMode == .remote) ? 1 : 0
+        guard let lPort = Int(listenPortText.trimmingCharacters(in: .whitespaces)), (minListenPort...65535).contains(lPort) else {
+            errorMessage = selectedMode == .remote ? "监听端口范围 1-65535" : "监听端口范围 0-65535"
             return
         }
 
