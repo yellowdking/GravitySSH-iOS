@@ -40,6 +40,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     private var onCwdDetected: (String) -> Void
     private var onInputLineChanged: (String) -> Void
     private var sendDataHandler: (Data) -> Void
+    private var userInputHandler: ((Data) -> Void)?
 
     private var lastFrameEmitNs: UInt64 = 0
     private var frameFlushScheduled: Bool = false
@@ -51,7 +52,8 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         keywordHighlightEnabled: @escaping () -> Bool = { true },
         onCwdDetected: @escaping (String) -> Void = { _ in },
         onInputLineChanged: @escaping (String) -> Void = { _ in },
-        onSendData: @escaping (Data) -> Void = { _ in }
+        onSendData: @escaping (Data) -> Void = { _ in },
+        onUserInput: ((Data) -> Void)? = nil
     ) {
         self._sessionId = sessionId
         let buf = TerminalBuffer(initialCols: initialCols, initialRows: initialRows)
@@ -61,6 +63,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         self.onCwdDetected = onCwdDetected
         self.onInputLineChanged = onInputLineChanged
         self.sendDataHandler = onSendData
+        self.userInputHandler = onUserInput
         self.parser = AnsiParser(
             buffer: buf,
             onCwdChanged: { [weak self] path in self?.stagedCwds.append(path) },
@@ -69,7 +72,9 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     }
 
     deinit { badgeClearWorkItem?.cancel() }
-    private func invokeSendData(_ data: Data) { ioLock.lock(); let fn = sendDataHandler; ioLock.unlock(); fn(data) }
+    private func invokeSendData(_ data: Data) {
+        ioLock.lock(); let fn = userInputHandler ?? sendDataHandler; ioLock.unlock(); fn(data)
+    }
     private func invokeInputLineChanged(_ line: String) { ioLock.lock(); let fn = onInputLineChanged; ioLock.unlock(); fn(line) }
 
     private func unlockAndDispatchParserCallbacks() {
@@ -84,10 +89,11 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
 
     func rebindSession(
         newSessionId: String, onSendData: @escaping (Data) -> Void,
-        onCwdDetected: @escaping (String) -> Void, onInputLineChanged: @escaping (String) -> Void = { _ in }
+        onCwdDetected: @escaping (String) -> Void, onInputLineChanged: @escaping (String) -> Void = { _ in },
+        onUserInput: ((Data) -> Void)? = nil
     ) {
         ioLock.lock()
-        self._sessionId = newSessionId; self.sendDataHandler = onSendData
+        self._sessionId = newSessionId; self.sendDataHandler = onSendData; self.userInputHandler = onUserInput
         self.onCwdDetected = onCwdDetected; self.onInputLineChanged = onInputLineChanged
         ioLock.unlock()
     }
@@ -183,10 +189,9 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         case .tab: seq = "\t"
         case .enter: seq = "\r"
         case .backspace: seq = "\u{7F}"
-        case .up: seq = TerminalModes.arrowSequence(dir: .up, applicationCursorKeys: app)
-        case .down: seq = TerminalModes.arrowSequence(dir: .down, applicationCursorKeys: app)
-        case .left: seq = TerminalModes.arrowSequence(dir: .left, applicationCursorKeys: app)
-        case .right: seq = TerminalModes.arrowSequence(dir: .right, applicationCursorKeys: app)
+        case .up, .down, .left, .right:
+            let dir: CursorDir = (key == .up ? .up : (key == .down ? .down : (key == .left ? .left : .right)))
+            seq = TerminalModes.arrowSequence(dir: dir, applicationCursorKeys: app)
         case .home: seq = app ? "\u{1B}OH" : "\u{1B}[H"
         case .end: seq = app ? "\u{1B}OF" : "\u{1B}[F"
         case .pageUp: seq = "\u{1B}[5~"
@@ -259,7 +264,6 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     }
 
     func cancelPendingPaste() { pendingPasteText = nil; pendingPasteInspection = nil }
-
     func dispatchPastePayload(_ payload: String, bracketed: Bool) {
         let wire = Self.formatPastePayload(payload, bracketed: bracketed)
         if !wire.isEmpty { sendRawString(wire) }
@@ -273,12 +277,10 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
     func applyCompletion(_ item: CompletionItem) {
         let curScalars = Array(currentInputLine.unicodeScalars)
         let targetScalars = Array(item.insertText.unicodeScalars)
-        var common = 0
-        let limit = min(curScalars.count, targetScalars.count)
+        var common = 0; let limit = min(curScalars.count, targetScalars.count)
         while common < limit && curScalars[common] == targetScalars[common] { common += 1 }
-        let backspaces = curScalars.count - common
         let suffix = String(String.UnicodeScalarView(targetScalars.dropFirst(common)))
-        let wire = String(repeating: "\u{7F}", count: max(0, backspaces)) + suffix
+        let wire = String(repeating: "\u{7F}", count: max(0, curScalars.count - common)) + suffix
         if !wire.isEmpty { sendRawString(wire) }
     }
 
@@ -300,13 +302,10 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         if next != scrollOffset { scrollOffset = next; selection = nil; scheduleSnapshotPublish(immediate: true) }
     }
 
-    func scrollToBottom() {
-        if scrollOffset != 0 { scrollOffset = 0; scheduleSnapshotPublish(immediate: true) }
-    }
+    func scrollToBottom() { if scrollOffset != 0 { scrollOffset = 0; scheduleSnapshotPublish(immediate: true) } }
 
     func updateVelocityBadge(_ sample: VelocitySample) {
-        velocityBadge = sample
-        badgeClearWorkItem?.cancel()
+        velocityBadge = sample; badgeClearWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.velocityBadge = nil }
         badgeClearWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
@@ -318,19 +317,9 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         searchMatches = matches
         activeSearchMatchIndex = matches.isEmpty ? 0 : min(activeSearchMatchIndex, matches.count - 1)
     }
-
-    func nextSearchMatch() {
-        if !searchMatches.isEmpty { activeSearchMatchIndex = (activeSearchMatchIndex + 1) % searchMatches.count }
-    }
-
-    func previousSearchMatch() {
-        if !searchMatches.isEmpty { activeSearchMatchIndex = (activeSearchMatchIndex - 1 + searchMatches.count) % searchMatches.count }
-    }
-
-    func resize(cols: Int, rows: Int) {
-        buffer.resize(cols: cols, rows: rows)
-        scheduleSnapshotPublish(immediate: true)
-    }
+    func nextSearchMatch() { if !searchMatches.isEmpty { activeSearchMatchIndex = (activeSearchMatchIndex + 1) % searchMatches.count } }
+    func previousSearchMatch() { if !searchMatches.isEmpty { activeSearchMatchIndex = (activeSearchMatchIndex - 1 + searchMatches.count) % searchMatches.count } }
+    func resize(cols: Int, rows: Int) { buffer.resize(cols: cols, rows: rows); scheduleSnapshotPublish(immediate: true) }
 
     func currentSnapshot() -> RenderSnapshot { buffer.snapshot(scrollOffset: scrollOffset) }
     func extractPlainText() -> String { buffer.extractPlainText(scrollOffset: scrollOffset) }
@@ -401,18 +390,14 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let snap = self.buffer.snapshot(scrollOffset: self.scrollOffset)
-            self.snapshot = snap
-            self.bracketedPaste = snap.bracketedPaste
+            self.snapshot = snap; self.bracketedPaste = snap.bracketedPaste
             self.alternateScreen = snap.altScreen
             self.nanoDetected = snap.altScreen ? self.buffer.isNanoScreenHint() : false
             if (snap.altScreen || TerminalModes.isSecretPrompt(self.buffer.currentPromptContext())), !self.currentInputLine.isEmpty {
-                self.currentInputLine = ""
-                self.invokeInputLineChanged("")
+                self.currentInputLine = ""; self.invokeInputLineChanged("")
             }
             self.frameVersion &+= 1
-            if !self.searchQuery.isEmpty {
-                self.searchMatches = TerminalSelectionHelper.findMatches(in: snap, query: self.searchQuery)
-            }
+            if !self.searchQuery.isEmpty { self.searchMatches = TerminalSelectionHelper.findMatches(in: snap, query: self.searchQuery) }
         }
     }
 
@@ -420,9 +405,8 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
         guard let ascii = ch.asciiValue else { return nil }
         switch ascii {
         case 0x61...0x7A: return ascii - 0x60
-        case 0x41...0x5A: return ascii - 0x40
+        case 0x41...0x5A, 0x5B...0x5F: return ascii - 0x40
         case 0x40, 0x20: return 0x00
-        case 0x5B, 0x5C, 0x5D, 0x5E, 0x5F: return ascii - 0x40
         case 0x2F: return 0x1F
         case 0x3F: return 0x7F
         default: return nil
@@ -444,8 +428,7 @@ final class TerminalSessionController: ObservableObject, @unchecked Sendable {
             case 0x17:
                 while acc.last?.isWhitespace == true { acc.removeLast() }
                 while let last = acc.last, !last.isWhitespace { acc.removeLast() }
-            default:
-                if v >= 0x20 { acc.unicodeScalars.append(scalar) } else { return "" }
+            default: if v >= 0x20 { acc.unicodeScalars.append(scalar) } else { return "" }
             }
         }
         return acc
