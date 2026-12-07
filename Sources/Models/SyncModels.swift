@@ -73,13 +73,28 @@ struct SyncOverview: Codable, Equatable, Hashable, Sendable {
     var localDeviceLabel: String
     var relay: SyncRelayStatus
     var pairedDevices: [SyncPairedDevice]
+    var serverCount: Int
+    var keyCount: Int
+    var shortcutCount: Int
+    var templateCount: Int
+    var tunnelCount: Int
 
-    init(localDeviceId: String = "", localDeviceLabel: String = "", relay: SyncRelayStatus = SyncRelayStatus(), pairedDevices: [SyncPairedDevice] = []) {
+    init(
+        localDeviceId: String = "", localDeviceLabel: String = "",
+        relay: SyncRelayStatus = SyncRelayStatus(), pairedDevices: [SyncPairedDevice] = [],
+        serverCount: Int = 0, keyCount: Int = 0, shortcutCount: Int = 0, templateCount: Int = 0, tunnelCount: Int = 0
+    ) {
         self.localDeviceId = localDeviceId; self.localDeviceLabel = localDeviceLabel
         self.relay = relay; self.pairedDevices = pairedDevices
+        self.serverCount = serverCount; self.keyCount = keyCount
+        self.shortcutCount = shortcutCount; self.templateCount = templateCount
+        self.tunnelCount = tunnelCount
     }
 
-    enum CodingKeys: String, CodingKey { case localDeviceId, localDeviceLabel, relay, pairedDevices }
+    enum CodingKeys: String, CodingKey {
+        case localDeviceId, localDeviceLabel, relay, pairedDevices
+        case serverCount, keyCount, shortcutCount, templateCount, tunnelCount
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -87,6 +102,11 @@ struct SyncOverview: Codable, Equatable, Hashable, Sendable {
         localDeviceLabel = c.decodeString(.localDeviceLabel)
         relay = (try? c.decodeIfPresent(SyncRelayStatus.self, forKey: .relay)) ?? SyncRelayStatus()
         pairedDevices = c.decodeArray(.pairedDevices)
+        serverCount = c.decodeInt(.serverCount)
+        keyCount = c.decodeInt(.keyCount)
+        shortcutCount = c.decodeInt(.shortcutCount)
+        templateCount = c.decodeInt(.templateCount)
+        tunnelCount = c.decodeInt(.tunnelCount)
     }
 }
 
@@ -203,10 +223,11 @@ struct SyncFlowSession: Codable, Identifiable, Equatable, Hashable, Sendable {
     var keyCount: Int
     var shortcutCount: Int
     var templateCount: Int
+    var tunnelCount: Int
 
     enum CodingKeys: String, CodingKey {
         case sessionId, purpose, role, mode, state, pairUri, roomCode, expiresAt
-        case serverCount, keyCount, shortcutCount, templateCount
+        case serverCount, keyCount, shortcutCount, templateCount, tunnelCount
     }
 
     init(from decoder: Decoder) throws {
@@ -216,6 +237,7 @@ struct SyncFlowSession: Codable, Identifiable, Equatable, Hashable, Sendable {
         roomCode = c.decodeString(.roomCode); expiresAt = c.decodeString(.expiresAt)
         serverCount = c.decodeInt(.serverCount); keyCount = c.decodeInt(.keyCount)
         shortcutCount = c.decodeInt(.shortcutCount); templateCount = c.decodeInt(.templateCount)
+        tunnelCount = c.decodeInt(.tunnelCount)
     }
 }
 
