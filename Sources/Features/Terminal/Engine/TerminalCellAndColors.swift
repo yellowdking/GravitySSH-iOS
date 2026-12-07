@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import UIKit
 
 enum CursorDir: String, CaseIterable, Equatable, Hashable, Sendable {
     case up
@@ -105,10 +106,67 @@ func codePointWidth(_ cp: UInt32) -> Int {
 }
 
 enum TerminalColors {
-    static let defaultFG: UInt32 = 0xFFE6EAF5
-    static let defaultBG: UInt32 = 0xFF0B0D12
+    static let sentinelDefaultFG: UInt32 = 0x00FF_FFF1
+    static let sentinelDefaultBG: UInt32 = 0x00FF_FFF2
 
-    private static let ansi16: [UInt32] = [
+    static var defaultFG: UInt32 {
+        defaultFG(for: AgPalette.currentSkin)
+    }
+
+    static var defaultBG: UInt32 {
+        defaultBG(for: AgPalette.currentSkin)
+    }
+
+    static var cursorColor: UInt32 {
+        cursorColor(for: AgPalette.currentSkin)
+    }
+
+    static var selectionTint: UInt32 {
+        selectionTint(for: AgPalette.currentSkin)
+    }
+
+    static func defaultFG(for skin: AgSkin) -> UInt32 {
+        switch skin {
+        case .dark: return 0xFFE6EAF5
+        case .minimalLight: return 0xFF1E293B
+        case .appleGlass: return 0xFFF0F6FF
+        case .celadonJade: return 0xFF102A23
+        }
+    }
+
+    static func defaultBG(for skin: AgSkin) -> UInt32 {
+        switch skin {
+        case .dark: return 0xFF0B0D12
+        case .minimalLight: return 0xFFFAFAFC
+        case .appleGlass: return 0xFF0D1526
+        case .celadonJade: return 0xFFF2F8F5
+        }
+    }
+
+    static func cursorColor(for skin: AgSkin) -> UInt32 {
+        switch skin {
+        case .dark: return 0xFF818CF8
+        case .minimalLight: return 0xFF334155
+        case .appleGlass: return 0xFF0A84FF
+        case .celadonJade: return 0xFF0D9488
+        }
+    }
+
+    static func selectionTint(for skin: AgSkin) -> UInt32 {
+        switch skin {
+        case .dark: return 0xFF38BDF8
+        case .minimalLight: return 0xFF0284C7
+        case .appleGlass: return 0xFF0A84FF
+        case .celadonJade: return 0xFF0D9488
+        }
+    }
+
+    static func uiColor(_ argb: UInt32, alphaScale: CGFloat = 1.0) -> UIColor {
+        let c = components(argb)
+        return UIColor(red: c.r, green: c.g, blue: c.b, alpha: min(1.0, max(0.0, c.a * alphaScale)))
+    }
+
+    private static let darkAnsi16: [UInt32] = [
         0xFF1A202E, // 0 black
         0xFFF87171, // 1 red
         0xFF4ADE80, // 2 green
@@ -127,10 +185,76 @@ enum TerminalColors {
         0xFFFFFFFF  // 15 bright white
     ]
 
-    static func ansi256(_ index: Int) -> UInt32 {
+    private static let minimalLightAnsi16: [UInt32] = [
+        0xFF1E293B, // 0 black (slate ink)
+        0xFFDC2626, // 1 red (crimson)
+        0xFF15803D, // 2 green (forest green)
+        0xFFB45309, // 3 yellow (amber)
+        0xFF1D4ED8, // 4 blue (cobalt)
+        0xFF7E22CE, // 5 magenta (plum)
+        0xFF0E7490, // 6 cyan (deep teal)
+        0xFF475569, // 7 white (slate 600 for readable contrast on paper)
+        0xFF64748B, // 8 bright black
+        0xFFB91C1C, // 9 bright red
+        0xFF166534, // 10 bright green
+        0xFF92400E, // 11 bright yellow
+        0xFF1E40AF, // 12 bright blue
+        0xFF6B21A8, // 13 bright magenta
+        0xFF155E75, // 14 bright cyan
+        0xFF0F172A  // 15 bright white (deep slate ink on daylight paper)
+    ]
+
+    private static let appleGlassAnsi16: [UInt32] = [
+        0xFF142038, // 0 black
+        0xFFFF453A, // 1 red (SF Red)
+        0xFF30D158, // 2 green (SF Green)
+        0xFFFFD60A, // 3 yellow (SF Yellow)
+        0xFF0A84FF, // 4 blue (SF Blue)
+        0xFFBF5AF2, // 5 magenta (SF Purple)
+        0xFF64D2FF, // 6 cyan (SF Cyan)
+        0xFFF0F6FF, // 7 white
+        0xFF7D93BA, // 8 bright black
+        0xFFFF6961, // 9 bright red
+        0xFF5EE87E, // 10 bright green
+        0xFFFFE66D, // 11 bright yellow
+        0xFF5AC8FA, // 12 bright blue
+        0xFFDA8FFF, // 13 bright magenta
+        0xFF8BE0FF, // 14 bright cyan
+        0xFFFFFFFF  // 15 bright white
+    ]
+
+    private static let celadonJadeAnsi16: [UInt32] = [
+        0xFF102A23, // 0 black (deep ink)
+        0xFFC81E1E, // 1 red (vermilion)
+        0xFF047857, // 2 green (emerald)
+        0xFFB45309, // 3 yellow (amber)
+        0xFF1E40AF, // 4 blue (porcelain cobalt)
+        0xFF6D28D9, // 5 magenta (glazed violet)
+        0xFF0E7490, // 6 cyan (teal)
+        0xFF3B5E54, // 7 white (celadon slate)
+        0xFF577B70, // 8 bright black
+        0xFF991B1B, // 9 bright red
+        0xFF065F46, // 10 bright green
+        0xFF92400E, // 11 bright yellow
+        0xFF1E3A8A, // 12 bright blue
+        0xFF5B21B6, // 13 bright magenta
+        0xFF0D9488, // 14 bright cyan (jade teal)
+        0xFF0B1F1A  // 15 bright white (dense pine ink)
+    ]
+
+    static func ansi16Palette(for skin: AgSkin) -> [UInt32] {
+        switch skin {
+        case .dark: return darkAnsi16
+        case .minimalLight: return minimalLightAnsi16
+        case .appleGlass: return appleGlassAnsi16
+        case .celadonJade: return celadonJadeAnsi16
+        }
+    }
+
+    static func ansi256(_ index: Int, skin: AgSkin = AgPalette.currentSkin) -> UInt32 {
         let idx = max(0, min(255, index))
         if idx < 16 {
-            return ansi16[idx]
+            return ansi16Palette(for: skin)[idx]
         }
         if idx < 232 {
             let c = idx - 16
@@ -141,6 +265,26 @@ enum TerminalColors {
         }
         let gray = 8 + (idx - 232) * 10
         return rgb(gray, gray, gray)
+    }
+
+    static func resolveFG(_ raw: UInt32, skin: AgSkin = AgPalette.currentSkin) -> UInt32 {
+        if raw == sentinelDefaultFG {
+            return defaultFG(for: skin)
+        }
+        if raw == sentinelDefaultBG {
+            return defaultBG(for: skin)
+        }
+        return raw
+    }
+
+    static func resolveBG(_ raw: UInt32, skin: AgSkin = AgPalette.currentSkin) -> UInt32 {
+        if raw == sentinelDefaultBG {
+            return defaultBG(for: skin)
+        }
+        if raw == sentinelDefaultFG {
+            return defaultFG(for: skin)
+        }
+        return raw
     }
 
     static func rgb(_ r: Int, _ g: Int, _ b: Int) -> UInt32 {
@@ -164,8 +308,8 @@ enum TerminalColors {
 }
 
 struct TerminalStyle: Equatable, Hashable, Sendable {
-    var fg: UInt32 = TerminalColors.defaultFG
-    var bg: UInt32 = TerminalColors.defaultBG
+    var fg: UInt32 = TerminalColors.sentinelDefaultFG
+    var bg: UInt32 = TerminalColors.sentinelDefaultBG
     var bold: Bool = false
     var dim: Bool = false
     var underline: Bool = false
@@ -186,8 +330,8 @@ struct TerminalCell: Equatable, Hashable, Sendable {
 
     init(
         codePoint: UInt32 = 0x20,
-        fg: UInt32 = TerminalColors.defaultFG,
-        bg: UInt32 = TerminalColors.defaultBG,
+        fg: UInt32 = TerminalColors.sentinelDefaultFG,
+        bg: UInt32 = TerminalColors.sentinelDefaultBG,
         bold: Bool = false,
         dim: Bool = false,
         underline: Bool = false,
@@ -213,11 +357,17 @@ struct TerminalCell: Equatable, Hashable, Sendable {
     }
 
     var effectiveFG: UInt32 {
-        inverse ? bg : fg
+        let skin = AgPalette.currentSkin
+        let resolvedFG = TerminalColors.resolveFG(fg, skin: skin)
+        let resolvedBG = TerminalColors.resolveBG(bg, skin: skin)
+        return inverse ? resolvedBG : resolvedFG
     }
 
     var effectiveBG: UInt32 {
-        inverse ? fg : bg
+        let skin = AgPalette.currentSkin
+        let resolvedFG = TerminalColors.resolveFG(fg, skin: skin)
+        let resolvedBG = TerminalColors.resolveBG(bg, skin: skin)
+        return inverse ? resolvedFG : resolvedBG
     }
 
     func appendTo(_ out: inout String) {
@@ -256,7 +406,7 @@ struct TerminalCell: Equatable, Hashable, Sendable {
     static let empty = TerminalCell()
 
     static func blank(_ style: TerminalStyle = TerminalStyle()) -> TerminalCell {
-        if style.fg == TerminalColors.defaultFG && style.bg == TerminalColors.defaultBG && !style.inverse {
+        if style.fg == TerminalColors.sentinelDefaultFG && style.bg == TerminalColors.sentinelDefaultBG && !style.inverse {
             return empty
         }
         return TerminalCell(
