@@ -4,7 +4,7 @@ import SwiftUI
 struct GravitySSHApp: App {
     private static let isRunningUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
-    @StateObject private var vm = AppViewModel()
+    @StateObject private var app = AppCoordinator()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -18,26 +18,34 @@ struct GravitySSHApp: App {
             if Self.isRunningUnitTests {
                 AgPalette.bg.ignoresSafeArea()
             } else {
-                ZStack {
-                    GravityRootView(vm: vm)
-                        .environmentObject(vm)
-
-                    if vm.showPrivacyShield {
-                        PrivacyShieldOverlay()
-                            .transition(.opacity)
-                            .zIndex(999)
+                AppContent(app: app, lock: app.lock)
+                    .task { app.bootstrap() }
+                    .onChange(of: scenePhase) { nextPhase in
+                        app.handleScenePhase(nextPhase)
                     }
-                }
-                .preferredColorScheme(.dark)
-                .animation(.easeOut(duration: 0.15), value: vm.showPrivacyShield)
-                .task {
-                    vm.bootstrap()
-                }
-                .onChange(of: scenePhase) { nextPhase in
-                    vm.handleScenePhase(nextPhase)
-                }
             }
         }
+    }
+}
+
+private struct AppContent: View {
+    let app: AppCoordinator
+    @ObservedObject var lock: LockStore
+
+    var body: some View {
+        ZStack {
+            GravityRootView()
+                .injectStores(app)
+
+            if lock.showPrivacyShield {
+                PrivacyShieldOverlay()
+                    .environmentObject(app)
+                    .transition(.opacity)
+                    .zIndex(999)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .animation(.easeOut(duration: 0.15), value: lock.showPrivacyShield)
     }
 }
 
