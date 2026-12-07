@@ -219,17 +219,21 @@ struct VaultSnapshotInfo: Codable, Identifiable, Equatable, Hashable, Sendable {
     var serverCount: Int
     var keyCount: Int
     var shortcutCount: Int
+    var templateCount: Int
+    var tunnelCount: Int
 
     init(
         id: String = "", createdAt: String = "", reason: String = "", sizeBytes: Int64 = 0,
-        serverCount: Int = 0, keyCount: Int = 0, shortcutCount: Int = 0
+        serverCount: Int = 0, keyCount: Int = 0, shortcutCount: Int = 0,
+        templateCount: Int = 0, tunnelCount: Int = 0
     ) {
         self.id = id; self.createdAt = createdAt; self.reason = reason; self.sizeBytes = sizeBytes
         self.serverCount = serverCount; self.keyCount = keyCount; self.shortcutCount = shortcutCount
+        self.templateCount = templateCount; self.tunnelCount = tunnelCount
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, createdAt, reason, sizeBytes, serverCount, keyCount, shortcutCount
+        case id, createdAt, reason, sizeBytes, serverCount, keyCount, shortcutCount, templateCount, tunnelCount
     }
 
     init(from decoder: Decoder) throws {
@@ -238,5 +242,7 @@ struct VaultSnapshotInfo: Codable, Identifiable, Equatable, Hashable, Sendable {
         reason = c.decodeString(.reason); sizeBytes = c.decodeInt64(.sizeBytes)
         serverCount = c.decodeInt(.serverCount); keyCount = c.decodeInt(.keyCount)
         shortcutCount = c.decodeInt(.shortcutCount)
+        templateCount = c.decodeInt(.templateCount)
+        tunnelCount = c.decodeInt(.tunnelCount)
     }
 }
