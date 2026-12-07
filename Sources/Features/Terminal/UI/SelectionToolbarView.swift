@@ -95,6 +95,10 @@ enum TerminalCGOverlayPainter {
         let cellW = fontSet.cellWidth
         let cellH = fontSet.cellHeight
 
+        let skin = AgPalette.currentSkin
+        let cursorUI = TerminalColors.uiColor(TerminalColors.cursorColor(for: skin))
+        let selTintUI = TerminalColors.uiColor(TerminalColors.selectionTint(for: skin))
+
         for (idx, match) in ctrl.searchMatches.enumerated() {
             let top = py + CGFloat(match.row) * cellH
             if top >= bounds.height { continue }
@@ -105,9 +109,9 @@ enum TerminalCGOverlayPainter {
 
         if let flash = tapFlashCell, flash.row >= 0, flash.row < snap.rows, flash.col >= 0, flash.col < snap.cols {
             let r = CGRect(x: px + CGFloat(flash.col) * cellW - 1, y: py + CGFloat(flash.row) * cellH - 1, width: cellW + 2, height: cellH + 2)
-            ctx.setFillColor(AgPalette.uiCyan.withAlphaComponent(0.22).cgColor)
+            ctx.setFillColor(selTintUI.withAlphaComponent(0.22).cgColor)
             ctx.fill(r)
-            ctx.setStrokeColor(AgPalette.uiCyan.cgColor)
+            ctx.setStrokeColor(selTintUI.cgColor)
             ctx.setLineWidth(1.5)
             ctx.stroke(r)
         }
@@ -121,25 +125,25 @@ enum TerminalCGOverlayPainter {
                 ctx.fill(box)
                 let attrs: [NSAttributedString.Key: Any] = [
                     NSAttributedString.Key(kCTFontAttributeName as String): fontSet.cjkRegularFont,
-                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): AgPalette.uiCyan.cgColor
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): selTintUI.cgColor
                 ]
                 ctx.textPosition = CGPoint(x: cx + 1, y: cy + fontSet.ascent + 1)
                 CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: markedBuffer, attributes: attrs) as CFAttributedString), ctx)
-                ctx.setStrokeColor(AgPalette.uiCyan.cgColor)
+                ctx.setStrokeColor(selTintUI.cgColor)
                 ctx.setLineWidth(1.5)
                 ctx.move(to: CGPoint(x: cx, y: cy + cellH - 1))
                 ctx.addLine(to: CGPoint(x: cx + box.width, y: cy + cellH - 1))
                 ctx.strokePath()
             } else {
                 let cursorW = isFocused ? max(2.2, cellW * 0.22) : cellW
-                ctx.setFillColor(AgPalette.uiIndigoLight.withAlphaComponent(isFocused ? 0.9 : 0.35).cgColor)
+                ctx.setFillColor(cursorUI.withAlphaComponent(isFocused ? 0.92 : 0.36).cgColor)
                 ctx.fill(CGRect(x: cx, y: cy + 1, width: cursorW, height: cellH - 2))
             }
         }
 
         if let sel = ctrl.selection, !snap.lines.isEmpty, snap.cols > 0 {
             let s = sel.start, e = sel.end
-            ctx.setFillColor(AgPalette.uiCyan.withAlphaComponent(0.28).cgColor)
+            ctx.setFillColor(selTintUI.withAlphaComponent(skin.isLight ? 0.22 : 0.28).cgColor)
             let minR = max(0, s.row), maxR = min(snap.lines.count - 1, e.row)
             if minR <= maxR {
                 for r in minR...maxR {
@@ -147,20 +151,20 @@ enum TerminalCGOverlayPainter {
                     ctx.fill(CGRect(x: px + CGFloat(colRange.lowerBound) * cellW, y: py + CGFloat(r) * cellH, width: CGFloat(colRange.count) * cellW, height: cellH))
                 }
             }
-            drawHandle(ctx: ctx, x: px + CGFloat(min(max(0, s.col), snap.cols - 1)) * cellW, topY: py + CGFloat(s.row) * cellH, cellH: cellH, isStart: true)
-            drawHandle(ctx: ctx, x: px + CGFloat(min(max(0, e.col), snap.cols - 1) + 1) * cellW, topY: py + CGFloat(e.row) * cellH, cellH: cellH, isStart: false)
+            drawHandle(ctx: ctx, x: px + CGFloat(min(max(0, s.col), snap.cols - 1)) * cellW, topY: py + CGFloat(s.row) * cellH, cellH: cellH, isStart: true, tint: selTintUI)
+            drawHandle(ctx: ctx, x: px + CGFloat(min(max(0, e.col), snap.cols - 1) + 1) * cellW, topY: py + CGFloat(e.row) * cellH, cellH: cellH, isStart: false, tint: selTintUI)
         }
     }
 
-    private static func drawHandle(ctx: CGContext, x: CGFloat, topY: CGFloat, cellH: CGFloat, isStart: Bool) {
+    private static func drawHandle(ctx: CGContext, x: CGFloat, topY: CGFloat, cellH: CGFloat, isStart: Bool, tint: UIColor) {
         let bottomY = topY + cellH, r: CGFloat = 6.5
-        ctx.setStrokeColor(AgPalette.uiCyan.cgColor)
+        ctx.setStrokeColor(tint.cgColor)
         ctx.setLineWidth(2.2)
         ctx.move(to: CGPoint(x: x, y: topY))
         ctx.addLine(to: CGPoint(x: x, y: bottomY))
         ctx.strokePath()
         let cx = isStart ? (x - r * 0.5) : (x + r * 0.5)
-        ctx.setFillColor(AgPalette.uiCyan.cgColor)
+        ctx.setFillColor(tint.cgColor)
         ctx.fillEllipse(in: CGRect(x: cx - r, y: bottomY, width: r * 2, height: r * 2))
     }
 }
