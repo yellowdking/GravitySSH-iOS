@@ -118,7 +118,7 @@ struct VaultLockView: View {
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
         }
-        .background(AgPalette.bg.ignoresSafeArea())
+        .background(AgWorkspaceBackgroundView())
         .task {
             guard !didAutoTriggerBiometrics else { return }
             didAutoTriggerBiometrics = true
