@@ -4,11 +4,67 @@ import Foundation
 struct ConnectPayload: Codable, Sendable { let serverId: String; let cols: Int; let rows: Int }
 private struct ResizePayload: Codable, Sendable { let sessionId: String; let cols: Int; let rows: Int }
 private struct SuggestPayload: Codable, Sendable { let input: String; let serverId: String; let sessionId: String }
+struct TerminalBroadcastPayload: Codable, Sendable { let sessionIds: [String]; let data: String }
+
+final class BroadcastRoutingBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var enabled = false
+    private var connectedIds: [String] = []
+    private var _lastBroadcast: TerminalBroadcastPayload?
+
+    var lastBroadcast: TerminalBroadcastPayload? {
+        lock.lock(); defer { lock.unlock() }; return _lastBroadcast
+    }
+
+    func update(enabled: Bool, connectedIds: [String]) {
+        lock.lock()
+        self.enabled = enabled
+        self.connectedIds = connectedIds
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock()
+        enabled = false
+        connectedIds.removeAll()
+        _lastBroadcast = nil
+        lock.unlock()
+    }
+
+    func dispatch(fromSessionId: String, data: Data, core: GravityCoreBridge) {
+        guard !data.isEmpty else { return }
+        lock.lock()
+        let isBcast = enabled && connectedIds.count >= 2 && connectedIds.contains(fromSessionId)
+        let targets = connectedIds
+        if isBcast, let text = String(data: data, encoding: .utf8) {
+            _lastBroadcast = TerminalBroadcastPayload(sessionIds: targets, data: text)
+        }
+        lock.unlock()
+
+        if isBcast {
+            if let text = String(data: data, encoding: .utf8) {
+                let payload = TerminalBroadcastPayload(sessionIds: targets, data: text)
+                Task { let _: Int? = try? await core.call("broadcastTerminalInput", payload) }
+            } else {
+                for sid in targets { core.writeInput(sessionId: sid, data: data) }
+            }
+        } else {
+            core.writeInput(sessionId: fromSessionId, data: data)
+        }
+    }
+}
 
 @MainActor
 final class TerminalStore: ObservableObject {
-    @Published var sessions: [SessionInfo] = [] { didSet { syncIdleTimerState() } }
+    @Published var sessions: [SessionInfo] = [] {
+        didSet {
+            if sessions.count < 2 && broadcastEnabled { broadcastEnabled = false }
+            syncBroadcastBox()
+            syncIdleTimerState()
+        }
+    }
     @Published var activeSessionId: String? = nil { didSet { syncIdleTimerState() } }
+    @Published var broadcastEnabled: Bool = false { didSet { syncBroadcastBox() } }
     @Published var terminalControllers: [String: TerminalSessionController] = [:]
     @Published var sessionMetrics: [String: HostMetrics] = [:]
     @Published var completions: [CompletionItem] = []
@@ -17,6 +73,7 @@ final class TerminalStore: ObservableObject {
 
     nonisolated let core: GravityCoreBridge
     nonisolated let controllerRegistry = ControllerRegistry()
+    nonisolated let broadcastBox = BroadcastRoutingBox()
     let lock: LockStore
     let toast: ToastCenter
     let router: AppRouter
@@ -57,6 +114,16 @@ final class TerminalStore: ObservableObject {
 
     var hasActiveWork: Bool { sessions.contains { $0.isConnected || $0.isConnecting } }
 
+    private func syncBroadcastBox() {
+        let connected = sessions.filter(\.isConnected).map(\.sessionId)
+        broadcastBox.update(enabled: broadcastEnabled, connectedIds: connected)
+    }
+
+    func toggleBroadcast() {
+        guard sessions.count >= 2 else { broadcastEnabled = false; return }
+        broadcastEnabled.toggle()
+    }
+
     func syncIdleTimerState() {
         let active = !lock.isLocked && router.selectedTab == .terminal && (activeSession?.isConnected == true)
         bgGuard.updateIdleTimer(activeTerminalVisible: active)
@@ -77,6 +144,8 @@ final class TerminalStore: ObservableObject {
         sessionMetrics.removeAll()
         sessionCwds.removeAll()
         activeSessionId = nil
+        broadcastEnabled = false
+        broadcastBox.reset()
         pendingAutoOpenSftpSessionId = nil
         completions.removeAll()
     }
@@ -123,12 +192,12 @@ final class TerminalStore: ObservableObject {
 
     func sendTerminalData(sessionId: String, data: Data) {
         if let ctrl = terminalControllers[sessionId] { ctrl.sendRawBytes(data) }
-        else { core.writeInput(sessionId: sessionId, data: data) }
+        else { broadcastBox.dispatch(fromSessionId: sessionId, data: data, core: core) }
     }
 
     func sendTerminalString(sessionId: String, text: String) {
         if let ctrl = terminalControllers[sessionId] { ctrl.sendText(text) }
-        else if let data = text.data(using: .utf8) { core.writeInput(sessionId: sessionId, data: data) }
+        else if let data = text.data(using: .utf8) { broadcastBox.dispatch(fromSessionId: sessionId, data: data, core: core) }
     }
 
     func fillTerminalInput(sessionId: String, text: String) {
@@ -147,7 +216,7 @@ final class TerminalStore: ObservableObject {
             ctrl.selection = nil
             ctrl.sendRawString(payload)
         } else if let data = payload.data(using: .utf8) {
-            core.writeInput(sessionId: sessionId, data: data)
+            broadcastBox.dispatch(fromSessionId: sessionId, data: data, core: core)
         }
     }
 
@@ -201,6 +270,7 @@ final class TerminalStore: ObservableObject {
     func makeTerminalController(sessionId: String, cols: Int, rows: Int) -> TerminalSessionController {
         let registry = self.controllerRegistry
         let coreBridge = self.core
+        let bcast = self.broadcastBox
         return TerminalSessionController(
             sessionId: sessionId, initialCols: cols, initialRows: rows,
             keywordHighlightEnabled: { registry.isKeywordHighlightEnabled() },
@@ -210,7 +280,8 @@ final class TerminalStore: ObservableObject {
             onInputLineChanged: { [weak self] line in
                 Task { @MainActor [weak self] in self?.handleInputLine(line, sessionId: sessionId) }
             },
-            onSendData: { data in coreBridge.writeInput(sessionId: sessionId, data: data) }
+            onSendData: { data in coreBridge.writeInput(sessionId: sessionId, data: data) },
+            onUserInput: { data in bcast.dispatch(fromSessionId: sessionId, data: data, core: coreBridge) }
         )
     }
 
