@@ -38,6 +38,7 @@ final class V221FeaturesTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testTerminalStatusClobberRaceGuardPreservesConnectedAndOsc7Cwd() {
         let rpcInfo = SessionInfo(
             sessionId: "sess-race-1",
@@ -89,6 +90,7 @@ final class V221FeaturesTests: XCTestCase {
         XCTAssertEqual(freshCwd, "/srv/deploy")
     }
 
+    @MainActor
     func testSnapshotDateFormattingUsesLocalTimezoneFullTimestamp() {
         let utcTz = try! XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let shanghaiTz = try! XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
@@ -104,6 +106,7 @@ final class V221FeaturesTests: XCTestCase {
         XCTAssertEqual(SnapshotsSectionView.formatLocalTime("   ", timeZone: utcTz), "--")
     }
 
+    @MainActor
     func testV221SyncSnapshotAndTunnelModelDecoding() throws {
         let overviewJSON = """
         {
