@@ -400,6 +400,7 @@ struct ServerEditorSheet: View {
         out.timeoutSeconds = resolvedTimeout
         out.keepAliveSeconds = resolvedKeepAlive
         out.defaultRemotePath = draft.defaultRemotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        out.tmuxSessionName = draft.tmuxSessionName.trimmingCharacters(in: .whitespacesAndNewlines)
         return out
     }
 
