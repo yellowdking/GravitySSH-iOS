@@ -28,6 +28,7 @@ struct CoreRPCEnvelope<T: Decodable>: Decodable {
     let ok: Bool
     let data: T?
     let error: String?
+    let errorCode: String?
 }
 
 struct CoreEventEnvelope: Decodable, Sendable {
@@ -57,7 +58,6 @@ final class GravityCoreBridge: @unchecked Sendable {
     private let eventQueue = DispatchQueue(label: "com.yellowdking.gravityssh.core.events", qos: .userInteractive)
     private let writeQueue = DispatchQueue(label: "com.yellowdking.gravityssh.core.write", qos: .userInteractive)
     private let stateLock = NSLock()
-
     private var initialized = false
     private var eventLoopActive = false
     private var _onTerminalData: (@Sendable (String, Data) -> Void)?
@@ -81,6 +81,7 @@ final class GravityCoreBridge: @unchecked Sendable {
     private var stubKeys: [SSHKeyMeta] = []
     private var stubShortcuts: [CommandShortcut] = []
     private var stubTemplates: [BuiltinTemplate] = []
+    private var stubDiagnostics: [DiagnosticEntry] = []
     #endif
 
     private init() {}
@@ -462,6 +463,15 @@ final class GravityCoreBridge: @unchecked Sendable {
             return try ok(SSHCacheInfo())
         case "getSyncOverview":
             return try ok(SyncOverview(localDeviceLabel: "iPhone"))
+        case "getDiagnostics":
+            let errs = stubDiagnostics.filter { $0.isError }.count
+            return try ok(DiagnosticSummary(totalRecorded: stubDiagnostics.count, errorCount: errs, entries: stubDiagnostics))
+        case "exportDiagnostics":
+            return try ok(stubDiagnostics.map { "\($0.timestamp) \($0.level) \($0.domain)/\($0.stage) \($0.code)" }.joined(separator: "\n"))
+        case "clearDiagnostics":
+            stubDiagnostics.removeAll(); return try ok(true)
+        case "getSchemas":
+            return try ok([String]())
         default:
             return "{\"ok\":true,\"data\":null}"
         }
