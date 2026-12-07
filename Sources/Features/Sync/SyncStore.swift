@@ -50,12 +50,22 @@ final class SyncStore: ObservableObject {
     }
 
     func refreshOverview() async {
-        if let ov: SyncOverview = try? await core.callEmpty("getSyncOverview") { syncOverview = ov }
+        let epoch = lock.loadEpoch
+        guard !lock.isLocked else { return }
+        if let ov: SyncOverview = try? await core.callEmpty("getSyncOverview"),
+           !lock.isLocked, lock.loadEpoch == epoch {
+            syncOverview = ov
+        }
+    }
+
+    func refresh() async {
+        await refreshSync()
     }
 
     func refreshSync() async {
         let seq = syncInboxSeq
         let epoch = lock.loadEpoch
+        guard !lock.isLocked else { return }
         if let ov: SyncOverview = try? await core.callEmpty("getSyncOverview"), !lock.isLocked, lock.loadEpoch == epoch {
             syncOverview = ov
         }
@@ -307,6 +317,7 @@ final class SyncStore: ObservableObject {
                 + summary.keysAdded + summary.keysUpdated
                 + summary.shortcutsAdded + summary.shortcutsUpdated
                 + summary.templatesAdded + summary.templatesUpdated
+                + summary.tunnelsAdded + summary.tunnelsUpdated
             toast.show(total > 0 ? "导入完成" : "配置已同步")
             return true
         } catch {
@@ -345,6 +356,7 @@ final class SyncStore: ObservableObject {
                 + summary.keysAdded + summary.keysUpdated
                 + summary.shortcutsAdded + summary.shortcutsUpdated
                 + summary.templatesAdded + summary.templatesUpdated
+                + summary.tunnelsAdded + summary.tunnelsUpdated
             toast.show(total > 0 ? "导入完成" : "配置已同步")
             return true
         } catch {
