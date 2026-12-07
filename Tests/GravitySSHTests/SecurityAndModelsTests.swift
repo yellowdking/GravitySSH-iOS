@@ -22,7 +22,7 @@ final class SecurityAndModelsTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.0.4",
+            appVersion: "2.1.0",
             deviceKeyHex: deviceKeyHex
         )
         XCTAssertFalse(initState.locked)
@@ -327,5 +327,120 @@ final class SecurityAndModelsTests: XCTestCase {
         let minimalRelay = try JSONDecoder().decode(SyncRelayStatus.self, from: Data("{}".utf8))
         XCTAssertEqual(minimalRelay.mode, "disabled")
         XCTAssertFalse(minimalRelay.officialUnlocked)
+    }
+
+    // MARK: - Slice stores
+
+    @MainActor
+    private func makeCoordinator(tag: String, keyByte: String) async throws -> AppCoordinator {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("gssh-store-\(tag)-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = rootDir.appendingPathComponent("data", isDirectory: true)
+        let tempDir = rootDir.appendingPathComponent("tmp", isDirectory: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        addTeardownBlock { try? fm.removeItem(at: rootDir) }
+        let state = try await GravityCoreBridge.shared.initialize(
+            dataDir: dataDir.path, tempDir: tempDir.path,
+            deviceName: "XCTest-\(tag)", appVersion: "2.1.0",
+            deviceKeyHex: String(repeating: keyByte, count: 32)
+        )
+        let app = AppCoordinator()
+        app.lock.lockState = state
+        return app
+    }
+
+    @MainActor
+    func testLockStorePasswordLockUnlockCycle() async throws {
+        let app = try await makeCoordinator(tag: "lock", keyByte: "a1")
+        XCTAssertFalse(app.lock.isLocked)
+
+        let setOK = await app.lock.setMasterPassword(current: "", newPassword: "master-pw-1")
+        XCTAssertTrue(setOK)
+        XCTAssertTrue(app.lock.lockState.hasPassword)
+
+        await app.lock.lockNow()
+        XCTAssertTrue(app.lock.isLocked)
+
+        let wrong = await app.lock.unlockWithPassword("wrong-pw")
+        XCTAssertFalse(wrong)
+        XCTAssertTrue(app.lock.isLocked)
+
+        let right = await app.lock.unlockWithPassword("master-pw-1")
+        XCTAssertTrue(right)
+        XCTAssertFalse(app.lock.isLocked)
+
+        let removed = await app.lock.setMasterPassword(current: "master-pw-1", newPassword: "")
+        XCTAssertTrue(removed)
+        XCTAssertFalse(app.lock.lockState.hasPassword)
+
+        app.lock.setAutoLockMinutes(7)
+        XCTAssertEqual(app.lock.autoLockMinutes, 0)
+        app.lock.setAutoLockMinutes(15)
+        XCTAssertEqual(app.lock.autoLockMinutes, 15)
+    }
+
+    @MainActor
+    func testHostsStoreSaveListDelete() async throws {
+        let app = try await makeCoordinator(tag: "hosts", keyByte: "a2")
+        let req = ServerSaveRequest(
+            name: "Edge-1", group: "HK", color: "#38BDF8", host: "198.51.100.7",
+            port: 2200, username: "ops", authType: .password, password: "pw-edge"
+        )
+        let ok = await app.hosts.saveServer(req)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(app.toast.toast?.text, "已保存主机")
+        let saved = try XCTUnwrap(app.hosts.servers.first(where: { $0.name == "Edge-1" }))
+        XCTAssertEqual(saved.port, 2200)
+
+        await app.hosts.deleteServer(saved.id)
+        XCTAssertFalse(app.hosts.servers.contains(where: { $0.id == saved.id }))
+    }
+
+    @MainActor
+    func testDiagnosticsStoreRefreshExportClear() async throws {
+        let app = try await makeCoordinator(tag: "diag", keyByte: "a3")
+        await app.diagnostics.refresh()
+        XCTAssertGreaterThanOrEqual(app.diagnostics.summary.totalRecorded, 0)
+        let text = await app.diagnostics.exportText()
+        XCTAssertNotNil(text)
+        await app.diagnostics.clear()
+        XCTAssertEqual(app.diagnostics.summary.errorCount, 0)
+        XCTAssertTrue(app.diagnostics.summary.entries.isEmpty)
+    }
+
+    @MainActor
+    func testSyncStoreSevenTapUnlockCounterAndFlowEvents() throws {
+        let app = AppCoordinator()
+        for _ in 0..<6 { XCTAssertFalse(app.sync.registerRelayUnlockTap()) }
+        XCTAssertTrue(app.sync.registerRelayUnlockTap())
+        XCTAssertFalse(app.sync.registerRelayUnlockTap())
+        app.sync.resetRelayUnlockTaps()
+
+        let flowJSON = #"{"type":"sync:flow","status":{"sessionId":"f-1","state":"waiting_peer"}}"#
+        let env = try JSONDecoder().decode(CoreEventEnvelope.self, from: Data(flowJSON.utf8))
+        app.handleCoreEvent(env)
+        XCTAssertEqual(app.sync.activeSyncFlow?.sessionId, "f-1")
+    }
+
+    @MainActor
+    func testLockCleanupClearsEverySliceStore() {
+        let app = AppCoordinator()
+        app.terminal.sessions = [SessionInfo(sessionId: "s-1", host: "h", status: "connected")]
+        app.terminal.activeSessionId = "s-1"
+        app.hosts.servers = [ServerView(id: "h-1", name: "n", host: "h", username: "u")]
+        app.keys.sshKeys = [SSHKeyMeta(id: "k-1", name: "k")]
+        app.sftp.activeTransfers["t-1"] = TransferProgress(transferId: "t-1", sessionId: "s-1", status: "running")
+        let before = app.lock.loadEpoch
+
+        app.lock.applyLockedUICleanup()
+
+        XCTAssertTrue(app.lock.isLocked)
+        XCTAssertEqual(app.lock.loadEpoch, before &+ 1)
+        XCTAssertTrue(app.terminal.sessions.isEmpty)
+        XCTAssertNil(app.terminal.activeSessionId)
+        XCTAssertTrue(app.hosts.servers.isEmpty)
+        XCTAssertTrue(app.keys.sshKeys.isEmpty)
+        XCTAssertTrue(app.sftp.activeTransfers.isEmpty)
     }
 }
