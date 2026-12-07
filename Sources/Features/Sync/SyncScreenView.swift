@@ -60,7 +60,7 @@ struct SyncScreenView: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(AgPalette.bg.ignoresSafeArea())
+        .background(AgWorkspaceBackgroundView())
         .navigationTitle("多端同步")
         .navigationBarTitleDisplayMode(.inline)
         .task {
