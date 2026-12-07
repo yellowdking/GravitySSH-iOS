@@ -40,7 +40,7 @@ struct KeyVaultView: View {
                 }
             }
         }
-        .background(AgPalette.bg.ignoresSafeArea())
+        .background(AgWorkspaceBackgroundView())
         .navigationTitle("密钥")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
