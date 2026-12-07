@@ -32,7 +32,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPad",
-            appVersion: "2.2.1",
+            appVersion: "2.2.2",
             deviceKeyHex: deviceKeyHex
         )
 
@@ -186,7 +186,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-Sync",
-            appVersion: "2.2.1",
+            appVersion: "2.2.2",
             deviceKeyHex: String(repeating: "d8", count: 32)
         )
 
@@ -247,7 +247,7 @@ final class GravityCoreBridgeTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-iPhone",
-            appVersion: "2.2.1",
+            appVersion: "2.2.2",
             deviceKeyHex: String(repeating: "c7", count: 32)
         )
 
@@ -275,7 +275,7 @@ final class GravityCoreBridgeTests: XCTestCase {
     @MainActor
     func testLockedVaultDropsStaleEventsAndControllerRebindThreadSafety() throws {
         let app = AppCoordinator()
-        XCTAssertEqual(app.settings.appVersion, "2.2.1")
+        XCTAssertEqual(app.settings.appVersion, "2.2.2")
         let epochBefore = app.lock.loadEpoch
         app.sftp.activeTransfers["t-1"] = TransferProgress(transferId: "t-1", sessionId: "s-1", status: "running")
 
@@ -374,7 +374,7 @@ final class GravityCoreBridgeTests: XCTestCase {
         addTeardownBlock { try? fm.removeItem(at: rootDir) }
         _ = try await GravityCoreBridge.shared.initialize(
             dataDir: dataDir.path, tempDir: tempDir.path,
-            deviceName: "XCTest-\(tag)", appVersion: "2.2.1",
+            deviceName: "XCTest-\(tag)", appVersion: "2.2.2",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
     }
