@@ -37,12 +37,16 @@ struct CoreEventEnvelope: Decodable, Sendable {
     let dataB64: String?
     let path: String?
     let cwd: String?
+    let dir: String?
     let session: SessionInfo?
     let progress: TransferProgress?
     let items: [SyncInboxItem]?
     let status: SyncFlowStatus?
     let serverId: String?
     let tunnel: TunnelView?
+    let setipPrompt: SetipSyncPromptEvent?
+    let composePrompt: ComposeUpdatePrompt?
+    let composeProgress: ComposeUpdateProgressEvent?
 }
 
 final class GravityCoreBridge: @unchecked Sendable {
