@@ -44,7 +44,7 @@ final class SftpStore: ObservableObject {
     }
 
     private static func isFinished(_ status: String) -> Bool {
-        status == "completed" || status == "cancelled" || status == "error"
+        status == "completed" || status == "done" || status == "cancelled" || status == "error"
     }
 
     func reset() {
@@ -183,5 +183,24 @@ final class SftpStore: ObservableObject {
 
     func sftpExtract(sessionId: String, path: String) async throws -> String {
         try await core.call("sftpExtractArchive", SFTPPathPayload(sessionId: sessionId, remotePath: path))
+    }
+
+    func transferToServer(
+        srcSessionId: String,
+        srcPaths: [String],
+        dstSessionId: String = "",
+        dstServerId: String = "",
+        dstDir: String
+    ) async throws -> SFTPPeerTransferResult {
+        try await core.call(
+            "sftpTransferToServer",
+            SFTPPeerTransferRequest(
+                srcSessionId: srcSessionId,
+                srcPaths: srcPaths,
+                dstSessionId: dstSessionId,
+                dstServerId: dstServerId,
+                dstDir: dstDir
+            )
+        )
     }
 }
