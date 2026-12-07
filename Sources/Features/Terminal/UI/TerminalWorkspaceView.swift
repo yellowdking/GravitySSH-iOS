@@ -31,7 +31,7 @@ struct TerminalWorkspaceView: View {
 
     var body: some View {
         ZStack {
-            AgPalette.bg.ignoresSafeArea()
+            AgWorkspaceBackgroundView(skin: settingsStore.activeSkin)
 
             if let session = activeSession {
                 VStack(spacing: 0) {
