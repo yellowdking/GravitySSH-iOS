@@ -190,10 +190,10 @@ struct SyncPreviewSheet: View {
 
     private var countsSummary: String {
         if let p = sync.pendingSyncPreview {
-            return "\(p.serverCount) 主机 · \(p.keyCount) 密钥 · \(p.shortcutCount) 快捷命令 · \(p.templateCount) 模板"
+            return "\(p.serverCount) 主机 · \(p.keyCount) 密钥 · \(p.shortcutCount) 快捷命令 · \(p.tunnelCount) 隧道"
         }
         if let item = sync.pendingInboxItemForPreview {
-            return "\(item.serverCount) 主机 · \(item.keyCount) 密钥 · \(item.shortcutCount) 快捷命令 · \(item.templateCount) 模板"
+            return "\(item.serverCount) 主机 · \(item.keyCount) 密钥 · \(item.shortcutCount) 快捷命令 · \(item.tunnelCount) 隧道"
         }
         return ""
     }
@@ -255,7 +255,7 @@ struct SyncPreviewSheet: View {
                     applyImport(mode: "overwrite")
                 }
             } message: {
-                Text("覆盖导入将替换本机现有的主机、密钥、快捷命令和预设模板，确定继续？")
+                Text("覆盖导入将替换本机现有的主机、密钥、快捷命令和隧道规则，确定继续？")
             }
         }
         .interactiveDismissDisabled(isApplying)
