@@ -255,6 +255,7 @@ struct CommandRecord: Codable, Identifiable, Equatable, Hashable, Sendable {
 }
 
 struct AppSettings: Codable, Equatable, Hashable, Sendable {
+    var theme: String
     var autocompleteEnabled: Bool
     var autocompleteFromHistory: Bool
     var autoOpenSftp: Bool
@@ -278,6 +279,7 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
     var appProxyPassword: String
 
     init(
+        theme: String = "dark",
         autocompleteEnabled: Bool = true, autocompleteFromHistory: Bool = true, autoOpenSftp: Bool = false,
         terminalFontFamily: String = "Menlo, SF Mono, PingFang SC, monospace", terminalFontSize: Int = 14,
         defaultKeepAliveSeconds: Int = 30, maxHistoryEntries: Int = 2000, recordCommands: Bool = true,
@@ -288,6 +290,7 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
         appProxyHost: String = "", appProxyPort: Int = 0,
         appProxyUsername: String = "", appProxyPassword: String = ""
     ) {
+        self.theme = AgSkin.from(theme).rawValue
         self.autocompleteEnabled = autocompleteEnabled; self.autocompleteFromHistory = autocompleteFromHistory
         self.autoOpenSftp = autoOpenSftp; self.terminalFontFamily = terminalFontFamily
         self.terminalFontSize = terminalFontSize; self.defaultKeepAliveSeconds = defaultKeepAliveSeconds
@@ -305,6 +308,7 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case theme
         case autocompleteEnabled, autocompleteFromHistory, autoOpenSftp, terminalFontFamily
         case terminalFontSize, defaultKeepAliveSeconds, maxHistoryEntries, recordCommands
         case monitorBarEnabled, sftpFollowTerminal, pasteGuardEnabled, keywordHighlightEnabled
@@ -314,6 +318,7 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        theme = AgSkin.from(c.decodeString(.theme, default: "dark")).rawValue
         autocompleteEnabled = c.decodeBool(.autocompleteEnabled, default: true)
         autocompleteFromHistory = c.decodeBool(.autocompleteFromHistory, default: true)
         autoOpenSftp = c.decodeBool(.autoOpenSftp, default: false)
