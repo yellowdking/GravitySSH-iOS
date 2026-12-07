@@ -3,7 +3,13 @@ import Foundation
 
 @MainActor
 final class SettingsStore: ObservableObject {
-    @Published var settings: AppSettings = AppSettings() { didSet { onSettingsChanged?(settings) } }
+    @Published var settings: AppSettings = AppSettings() {
+        didSet {
+            if !suppressSettingsCallback {
+                onSettingsChanged?(settings)
+            }
+        }
+    }
     @Published var sshCache: SSHCacheInfo = SSHCacheInfo()
     @Published var updateResult: UpdateCheckResult? = nil
     @Published var isCheckingUpdate: Bool = false
@@ -21,8 +27,9 @@ final class SettingsStore: ObservableObject {
     private let kTouchMode = "gssh.touchMode"
     private let kTouchSensitivity = "gssh.touchSensitivity"
     private let kTouchInertia = "gssh.touchInertiaEnabled"
-    static let fallbackVersion = "2.2.1"
-    static let buildNumber = 20201
+    private var suppressSettingsCallback = false
+    static let fallbackVersion = "2.2.2"
+    static let buildNumber = 20202
 
     init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter, defaults: UserDefaults = .standard) {
         self.core = core
@@ -56,9 +63,19 @@ final class SettingsStore: ObservableObject {
     func updateSettings(_ next: AppSettings) async {
         var clamped = next
         clamped.terminalFontSize = max(10, min(22, clamped.terminalFontSize))
+        suppressSettingsCallback = true
         settings = clamped
-        do { settings = try await core.call("saveSettings", clamped) }
-        catch { toast.show(error.localizedDescription, isError: true) }
+        suppressSettingsCallback = false
+        do {
+            let saved: AppSettings = try await core.call("saveSettings", clamped)
+            suppressSettingsCallback = true
+            settings = saved
+            suppressSettingsCallback = false
+            onSettingsChanged?(settings)
+        } catch {
+            onSettingsChanged?(settings)
+            toast.show(error.localizedDescription, isError: true)
+        }
     }
 
     func refreshSSHCache() async {
