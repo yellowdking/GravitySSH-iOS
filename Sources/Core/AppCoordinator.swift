@@ -28,6 +28,8 @@ final class AppCoordinator: ObservableObject {
     nonisolated let bgGuard: BackgroundSessionGuard
 
     private var hasBootstrapped = false
+    private var lastAppliedAutocompleteEnabled: Bool = true
+    private var lastAppliedAutocompleteHistory: Bool = true
     @Published private(set) var pendingNetworkHandoff = false
     private var cancellables = Set<AnyCancellable>()
 
@@ -65,7 +67,21 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func wireStores() {
-        settings.onSettingsChanged = { [weak self] cfg in self?.terminal.applyKeywordHighlight(cfg.keywordHighlightEnabled) }
+        lastAppliedAutocompleteEnabled = settings.settings.autocompleteEnabled
+        lastAppliedAutocompleteHistory = settings.settings.autocompleteFromHistory
+        settings.onSettingsChanged = { [weak self] cfg in
+            guard let self else { return }
+            self.terminal.applyKeywordHighlight(cfg.keywordHighlightEnabled)
+            let acChanged = (cfg.autocompleteEnabled != self.lastAppliedAutocompleteEnabled)
+                || (cfg.autocompleteFromHistory != self.lastAppliedAutocompleteHistory)
+            self.lastAppliedAutocompleteEnabled = cfg.autocompleteEnabled
+            self.lastAppliedAutocompleteHistory = cfg.autocompleteFromHistory
+            if !cfg.autocompleteEnabled {
+                self.terminal.clearCompletions()
+            } else if acChanged {
+                self.terminal.refreshActiveCompletionsImmediate()
+            }
+        }
         terminal.onSessionsChanged = { [weak self] activeIds in self?.ops.pruneClosedSessions(activeSessionIds: activeIds) }
         hosts.onServerDeleted = { [weak self] in
             guard let self else { return }
@@ -216,6 +232,10 @@ final class AppCoordinator: ObservableObject {
             let resolvedPath = (env.cwd?.isEmpty == false ? env.cwd : env.path) ?? ""
             if let sid = env.sessionId, !sid.isEmpty, !resolvedPath.isEmpty {
                 terminal.handleCoreSessionCwdEvent(sessionId: sid, path: resolvedPath)
+            }
+        case "autocomplete:dir-ready":
+            if let sid = env.sessionId, !sid.isEmpty, sid == terminal.activeSessionId {
+                terminal.refreshActiveCompletionsImmediate()
             }
         case "sftp:progress":
             if let prog = env.progress { sftp.handleProgress(prog) }
