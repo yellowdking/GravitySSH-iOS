@@ -21,7 +21,8 @@ final class SettingsStore: ObservableObject {
     private let kTouchMode = "gssh.touchMode"
     private let kTouchSensitivity = "gssh.touchSensitivity"
     private let kTouchInertia = "gssh.touchInertiaEnabled"
-    static let fallbackVersion = "2.2.0"
+    static let fallbackVersion = "2.2.1"
+    static let buildNumber = 20201
 
     init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter, defaults: UserDefaults = .standard) {
         self.core = core
@@ -36,14 +37,18 @@ final class SettingsStore: ObservableObject {
     }
 
     func refresh() async {
+        let epoch = lock.loadEpoch
+        guard !lock.isLocked else { return }
         async let cfgTask: AppSettings? = try? core.callEmpty("getSettings")
         async let cacheTask: SSHCacheInfo? = try? core.callEmpty("getSSHCacheInfo")
         let (cfg, cache) = await (cfgTask, cacheTask)
+        guard !lock.isLocked, lock.loadEpoch == epoch else { return }
         if let cfg { settings = cfg }
         if let cache { sshCache = cache }
     }
 
     func reset() {
+        settings = AppSettings()
         updateResult = nil
         sshCache = SSHCacheInfo()
     }
