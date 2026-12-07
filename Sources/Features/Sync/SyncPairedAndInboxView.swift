@@ -145,7 +145,7 @@ struct SyncPairedAndInboxView: View {
                     Task { await sync.dismissInboxItem(item.itemId) }
                 }
             } else {
-                Text("\(item.serverCount) 主机 · \(item.keyCount) 密钥 · \(item.shortcutCount) 快捷命令 · \(item.templateCount) 模板")
+                Text("\(item.serverCount) 主机 · \(item.keyCount) 密钥 · \(item.shortcutCount) 快捷命令 · \(item.tunnelCount) 隧道")
                     .font(.system(size: 12.5))
                     .foregroundColor(AgPalette.textSecondary)
 
@@ -215,6 +215,11 @@ struct SyncPairedAndInboxView: View {
                         .font(.system(size: 13))
                         .foregroundColor(AgPalette.textMuted)
                 } else {
+                    let ov = sync.syncOverview
+                    Text("待发送：\(ov.serverCount) 主机 · \(ov.keyCount) 密钥 · \(ov.shortcutCount) 快捷命令 · \(ov.tunnelCount) 隧道")
+                        .font(.system(size: 12))
+                        .foregroundColor(AgPalette.textMuted)
+
                     VStack(spacing: 9) {
                         ForEach(sync.syncOverview.pairedDevices) { dev in
                             pairedDeviceRow(dev)
