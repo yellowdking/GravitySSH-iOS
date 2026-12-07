@@ -35,10 +35,12 @@ final class BackgroundSessionGuard: @unchecked Sendable {
             let backgrounded = self.isInBackground
             self.lock.unlock()
 
-            guard !prev.isEmpty, prev != sig, path.status == .satisfied, !backgrounded else {
+            guard !prev.isEmpty, prev != sig, path.status == .satisfied else {
                 return
             }
-            GravityCoreBridge.shared.setSuspended(false)
+            if !backgrounded {
+                GravityCoreBridge.shared.setSuspended(false)
+            }
             self.onNetworkHandoff?()
         }
         monitor.start(queue: pathQueue)
