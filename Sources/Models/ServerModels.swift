@@ -186,6 +186,8 @@ struct ServerView: Codable, Identifiable, Equatable, Hashable, Sendable {
     var keepAliveSeconds: Int
     var defaultRemotePath: String
     var startupCommand: String
+    var tmuxAutoAttach: Bool
+    var tmuxSessionName: String
     var notes: String
     var createdAt: String
     var updatedAt: String
@@ -213,6 +215,8 @@ struct ServerView: Codable, Identifiable, Equatable, Hashable, Sendable {
         keepAliveSeconds: Int = 30,
         defaultRemotePath: String = "",
         startupCommand: String = "",
+        tmuxAutoAttach: Bool = false,
+        tmuxSessionName: String = "",
         notes: String = "",
         createdAt: String = "",
         updatedAt: String = "",
@@ -234,6 +238,8 @@ struct ServerView: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.keepAliveSeconds = keepAliveSeconds
         self.defaultRemotePath = defaultRemotePath
         self.startupCommand = startupCommand
+        self.tmuxAutoAttach = tmuxAutoAttach
+        self.tmuxSessionName = tmuxSessionName
         self.notes = notes
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -243,7 +249,7 @@ struct ServerView: Codable, Identifiable, Equatable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, group, color, host, port, username, authType, hasPassword, sshKeyId
         case proxy, jumpHost, timeoutSeconds, keepAliveSeconds, defaultRemotePath
-        case startupCommand, notes, createdAt, updatedAt, lastConnectedAt
+        case startupCommand, tmuxAutoAttach, tmuxSessionName, notes, createdAt, updatedAt, lastConnectedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -264,6 +270,8 @@ struct ServerView: Codable, Identifiable, Equatable, Hashable, Sendable {
         keepAliveSeconds = c.decodeInt(.keepAliveSeconds, default: 30)
         defaultRemotePath = c.decodeString(.defaultRemotePath)
         startupCommand = c.decodeString(.startupCommand)
+        tmuxAutoAttach = c.decodeBool(.tmuxAutoAttach)
+        tmuxSessionName = c.decodeString(.tmuxSessionName)
         notes = c.decodeString(.notes)
         createdAt = c.decodeString(.createdAt)
         updatedAt = c.decodeString(.updatedAt)
@@ -307,6 +315,8 @@ struct ServerView: Codable, Identifiable, Equatable, Hashable, Sendable {
             keepAliveSeconds: keepAliveSeconds >= 0 ? keepAliveSeconds : 30,
             defaultRemotePath: defaultRemotePath,
             startupCommand: startupCommand,
+            tmuxAutoAttach: tmuxAutoAttach,
+            tmuxSessionName: tmuxSessionName,
             notes: notes
         )
     }
@@ -392,46 +402,48 @@ struct ServerSaveRequest: Codable, Equatable, Hashable, Sendable {
     var keepAliveSeconds: Int
     var defaultRemotePath: String
     var startupCommand: String
+    var tmuxAutoAttach: Bool
+    var tmuxSessionName: String
     var notes: String
 
     init(
-        id: String = "",
-        name: String = "",
-        group: String = "",
-        color: String = "#38BDF8",
-        host: String = "",
-        port: Int = 22,
-        username: String = "root",
-        authType: AuthType = .password,
-        password: String = "",
-        keepExistingPassword: Bool = false,
-        sshKeyId: String = "",
-        proxy: ProxySaveReq = ProxySaveReq(),
-        jumpHost: JumpSaveReq = JumpSaveReq(),
-        timeoutSeconds: Int = 15,
-        keepAliveSeconds: Int = 30,
-        defaultRemotePath: String = "",
-        startupCommand: String = "",
-        notes: String = ""
+        id: String = "", name: String = "", group: String = "", color: String = "#38BDF8",
+        host: String = "", port: Int = 22, username: String = "root", authType: AuthType = .password,
+        password: String = "", keepExistingPassword: Bool = false, sshKeyId: String = "",
+        proxy: ProxySaveReq = ProxySaveReq(), jumpHost: JumpSaveReq = JumpSaveReq(),
+        timeoutSeconds: Int = 15, keepAliveSeconds: Int = 30, defaultRemotePath: String = "",
+        startupCommand: String = "", tmuxAutoAttach: Bool = false, tmuxSessionName: String = "", notes: String = ""
     ) {
-        self.id = id
-        self.name = name
-        self.group = group
-        self.color = color
-        self.host = host
-        self.port = port
-        self.username = username
-        self.authType = authType
-        self.password = password
-        self.keepExistingPassword = keepExistingPassword
-        self.sshKeyId = sshKeyId
-        self.proxy = proxy
-        self.jumpHost = jumpHost
-        self.timeoutSeconds = timeoutSeconds
-        self.keepAliveSeconds = keepAliveSeconds
-        self.defaultRemotePath = defaultRemotePath
-        self.startupCommand = startupCommand
-        self.notes = notes
+        self.id = id; self.name = name; self.group = group; self.color = color
+        self.host = host; self.port = port; self.username = username; self.authType = authType
+        self.password = password; self.keepExistingPassword = keepExistingPassword; self.sshKeyId = sshKeyId
+        self.proxy = proxy; self.jumpHost = jumpHost
+        self.timeoutSeconds = timeoutSeconds; self.keepAliveSeconds = keepAliveSeconds
+        self.defaultRemotePath = defaultRemotePath; self.startupCommand = startupCommand
+        self.tmuxAutoAttach = tmuxAutoAttach; self.tmuxSessionName = tmuxSessionName; self.notes = notes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, group, color, host, port, username, authType, password, keepExistingPassword
+        case sshKeyId, proxy, jumpHost, timeoutSeconds, keepAliveSeconds, defaultRemotePath
+        case startupCommand, tmuxAutoAttach, tmuxSessionName, notes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.decodeString(.id); name = c.decodeString(.name); group = c.decodeString(.group)
+        color = c.decodeString(.color, default: "#38BDF8"); host = c.decodeString(.host)
+        port = c.decodeInt(.port, default: 22); username = c.decodeString(.username, default: "root")
+        authType = (try? c.decodeIfPresent(AuthType.self, forKey: .authType)) ?? .password
+        password = c.decodeString(.password); keepExistingPassword = c.decodeBool(.keepExistingPassword)
+        sshKeyId = c.decodeString(.sshKeyId)
+        proxy = (try? c.decodeIfPresent(ProxySaveReq.self, forKey: .proxy)) ?? ProxySaveReq()
+        jumpHost = (try? c.decodeIfPresent(JumpSaveReq.self, forKey: .jumpHost)) ?? JumpSaveReq()
+        timeoutSeconds = c.decodeInt(.timeoutSeconds, default: 15)
+        keepAliveSeconds = c.decodeInt(.keepAliveSeconds, default: 30)
+        defaultRemotePath = c.decodeString(.defaultRemotePath); startupCommand = c.decodeString(.startupCommand)
+        tmuxAutoAttach = c.decodeBool(.tmuxAutoAttach); tmuxSessionName = c.decodeString(.tmuxSessionName)
+        notes = c.decodeString(.notes)
     }
 
     static func empty() -> ServerSaveRequest {
