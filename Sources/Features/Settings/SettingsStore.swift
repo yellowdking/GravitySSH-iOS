@@ -5,11 +5,13 @@ import Foundation
 final class SettingsStore: ObservableObject {
     @Published var settings: AppSettings = AppSettings() {
         didSet {
+            syncActiveSkin(from: settings.theme)
             if !suppressSettingsCallback {
                 onSettingsChanged?(settings)
             }
         }
     }
+    @Published var activeSkin: AgSkin = AgPalette.currentSkin
     @Published var sshCache: SSHCacheInfo = SSHCacheInfo()
     @Published var updateResult: UpdateCheckResult? = nil
     @Published var isCheckingUpdate: Bool = false
@@ -29,9 +31,10 @@ final class SettingsStore: ObservableObject {
     private let kTouchMode = "gssh.touchMode"
     private let kTouchSensitivity = "gssh.touchSensitivity"
     private let kTouchInertia = "gssh.touchInertiaEnabled"
+    private let kCachedSkin = "gssh.cachedSkin"
     private var suppressSettingsCallback = false
-    static let fallbackVersion = "2.3.0"
-    static let buildNumber = 20300
+    static let fallbackVersion = "2.4.0"
+    static let buildNumber = 20400
 
     init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter, defaults: UserDefaults = .standard) {
         self.core = core
@@ -43,6 +46,25 @@ final class SettingsStore: ObservableObject {
         self.touchInertiaEnabled = (defaults.object(forKey: kTouchInertia) as? Bool) ?? true
         let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         self.appVersion = (bundleVer?.isEmpty == false) ? bundleVer! : Self.fallbackVersion
+        let initialSkin = AgSkin.from(defaults.string(forKey: kCachedSkin))
+        self.activeSkin = initialSkin
+        AgPalette.applySkin(initialSkin)
+    }
+
+    private func syncActiveSkin(from rawTheme: String) {
+        let resolved = AgSkin.from(rawTheme)
+        if activeSkin != resolved {
+            activeSkin = resolved
+        }
+        defaults.set(resolved.rawValue, forKey: kCachedSkin)
+        AgPalette.applySkin(resolved)
+    }
+
+    func selectSkin(_ skin: AgSkin) {
+        var next = settings
+        next.theme = skin.rawValue
+        syncActiveSkin(from: skin.rawValue)
+        Task { await updateSettings(next) }
     }
 
     func refresh() async {
@@ -66,6 +88,7 @@ final class SettingsStore: ObservableObject {
 
     func updateSettings(_ next: AppSettings) async {
         var clamped = next
+        clamped.theme = AgSkin.from(clamped.theme).rawValue
         clamped.terminalFontSize = max(10, min(22, clamped.terminalFontSize))
         suppressSettingsCallback = true
         settings = clamped
