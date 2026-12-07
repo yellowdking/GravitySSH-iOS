@@ -12,7 +12,7 @@ import (
 	"github.com/yellowdking/GravitySSH/core/updater"
 )
 
-const testVersion = "2.1.0"
+const testVersion = "2.2.0"
 
 func call[T any](t *testing.T, method, payload string) T {
 	t.Helper()
@@ -58,9 +58,41 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 		t.Fatalf("fresh vault should be unlocked: %+v", st)
 	}
 
-	srv := call[models.ServerView](t, "saveServer", `{"name":"Edge","group":"HK","host":"198.51.100.10","port":2222,"username":"ubuntu","authType":"password","password":"pw"}`)
-	if srv.ID == "" || !srv.HasPassword {
+	srv := call[models.ServerView](t, "saveServer", `{"name":"Edge","group":"HK","host":"127.0.0.1","port":1,"username":"ubuntu","authType":"password","password":"pw","tmuxAutoAttach":true,"tmuxSessionName":"ops_1"}`)
+	if srv.ID == "" || !srv.HasPassword || !srv.TmuxAutoAttach || srv.TmuxSessionName != "ops_1" {
 		t.Fatalf("bad server: %+v", srv)
+	}
+
+	// v2.2.0 RPC smoke checks: tunnels, latency probe, vault snapshots
+	initialTunnels := call[[]models.TunnelView](t, "listTunnels", `{}`)
+	if len(initialTunnels) != 0 {
+		t.Fatalf("expected 0 tunnels initially, got %d", len(initialTunnels))
+	}
+	savedTunnel := call[models.TunnelView](t, "saveTunnel", `{"serverId":"`+srv.ID+`","name":"LocalDB","mode":"local","bindHost":"127.0.0.1","listenPort":15432,"targetHost":"127.0.0.1","targetPort":5432,"autoStart":true}`)
+	if savedTunnel.ID == "" || savedTunnel.Mode != "local" || !savedTunnel.AutoStart {
+		t.Fatalf("bad saved tunnel: %+v", savedTunnel)
+	}
+	tunnels := call[[]models.TunnelView](t, "listTunnels", `{}`)
+	if len(tunnels) != 1 || tunnels[0].ID != savedTunnel.ID {
+		t.Fatalf("unexpected listTunnels: %+v", tunnels)
+	}
+
+	latencies := call[[]models.ServerLatencyResult](t, "probeServersLatency", `{"serverIds":["`+srv.ID+`"]}`)
+	if len(latencies) != 1 || latencies[0].ServerID != srv.ID {
+		t.Fatalf("unexpected probeServersLatency: %+v", latencies)
+	}
+
+	snap := call[models.VaultSnapshotInfo](t, "createVaultSnapshot", `{"reason":"手动备份"}`)
+	if snap.ID == "" || snap.ServerCount != 1 {
+		t.Fatalf("unexpected createVaultSnapshot: %+v", snap)
+	}
+	snaps := call[[]models.VaultSnapshotInfo](t, "listVaultSnapshots", `{}`)
+	if len(snaps) == 0 {
+		t.Fatal("expected at least 1 vault snapshot")
+	}
+
+	if !call[bool](t, "deleteTunnel", `{"id":"`+savedTunnel.ID+`"}`) {
+		t.Fatal("deleteTunnel returned false")
 	}
 
 	call[models.DiagnosticSummary](t, "getDiagnostics", `{"limit":50}`)
@@ -72,10 +104,9 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 		t.Fatalf("diagnostics not cleared: %+v", s)
 	}
 
-	var schemas []json.RawMessage
-	schemas = call[[]json.RawMessage](t, "getSchemas", `{}`)
-	if len(schemas) == 0 {
-		t.Fatal("no schemas")
+	schemas := call[[]json.RawMessage](t, "getSchemas", `{}`)
+	if len(schemas) < 6 {
+		t.Fatalf("expected >= 6 schemas in v2.2.0, got %d", len(schemas))
 	}
 
 	if bad := globalEngine.CallJSON("unlockOfficialSyncRelay", `{"code":"wrong"}`); strings.Contains(bad, `"ok":true`) {
@@ -88,7 +119,7 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	if !json.Valid([]byte(upd)) {
 		t.Fatalf("checkUpdates invalid json: %s", upd)
 	}
-	if !updater.IsNewerVersion(testVersion, "2.1.1") || updater.IsNewerVersion(testVersion, "2.1.0") {
-		t.Fatal("version comparison for 2.1.0 broken")
+	if !updater.IsNewerVersion(testVersion, "2.2.1") || updater.IsNewerVersion(testVersion, "2.2.0") {
+		t.Fatal("version comparison for 2.2.0 broken")
 	}
 }
