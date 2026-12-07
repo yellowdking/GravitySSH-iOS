@@ -3,6 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct SftpSheetView: View {
+    @EnvironmentObject private var app: AppCoordinator
     @EnvironmentObject private var sftp: SftpStore
     @EnvironmentObject private var toast: ToastCenter
     let session: SessionInfo
@@ -25,6 +26,7 @@ struct SftpSheetView: View {
     @State private var chmodEntry: SFTPFileEntry?
     @State private var compressEntry: SFTPFileEntry?
     @State private var deletingEntry: SFTPFileEntry?
+    @State private var peerTransferEntry: SFTPFileEntry?
     @State private var editingFile: RemoteFileContent?
 
     private var visibleEntries: [SFTPFileEntry] {
@@ -157,6 +159,10 @@ struct SftpSheetView: View {
                     await loadDirectory(currentPath)
                 }
             }
+            .sheet(item: $peerTransferEntry) { entry in
+                SftpPeerTransferSheet(srcSession: session, entry: entry)
+                    .injectStores(app)
+            }
             .sheet(item: $editingFile) { file in
                 SftpEditorSheet(file: file) { updatedContent in
                     try await sftp.sftpWriteText(sessionId: session.sessionId, path: file.path, content: updatedContent)
@@ -250,7 +256,8 @@ struct SftpSheetView: View {
     private func transferBanner(_ t: TransferProgress) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text("\(t.direction == "upload" ? "上传" : "下载") \(t.fileName)")
+                let dirLabel = t.direction == "upload" ? "上传" : (t.direction == "peer" ? "跨机传输" : "下载")
+                Text("\(dirLabel) \(t.fileName)")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(AgPalette.cyan)
                     .lineLimit(1)
@@ -285,6 +292,7 @@ struct SftpSheetView: View {
                         onPrimaryTap: { handleEntryTap(entry) },
                         onEdit: { openTextEditor(entry) },
                         onDownload: { exportEntry(entry) },
+                        onPeerTransfer: { peerTransferEntry = entry },
                         onRename: { renamingEntry = entry },
                         onChmod: { chmodEntry = entry },
                         onCompress: { compressEntry = entry },
