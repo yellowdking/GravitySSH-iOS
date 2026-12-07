@@ -12,7 +12,7 @@ import (
 	"github.com/yellowdking/GravitySSH/core/updater"
 )
 
-const testVersion = "2.2.0"
+const testVersion = "2.2.1"
 
 func call[T any](t *testing.T, method, payload string) T {
 	t.Helper()
@@ -63,13 +63,13 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 		t.Fatalf("bad server: %+v", srv)
 	}
 
-	// v2.2.0 RPC smoke checks: tunnels, latency probe, vault snapshots
+	// v2.2.1 RPC smoke checks: tunnels (including random listenPort=0), latency probe, sync overview counts, sftpCancelTransfer, vault snapshots
 	initialTunnels := call[[]models.TunnelView](t, "listTunnels", `{}`)
 	if len(initialTunnels) != 0 {
 		t.Fatalf("expected 0 tunnels initially, got %d", len(initialTunnels))
 	}
-	savedTunnel := call[models.TunnelView](t, "saveTunnel", `{"serverId":"`+srv.ID+`","name":"LocalDB","mode":"local","bindHost":"127.0.0.1","listenPort":15432,"targetHost":"127.0.0.1","targetPort":5432,"autoStart":true}`)
-	if savedTunnel.ID == "" || savedTunnel.Mode != "local" || !savedTunnel.AutoStart {
+	savedTunnel := call[models.TunnelView](t, "saveTunnel", `{"serverId":"`+srv.ID+`","name":"LocalDB","mode":"local","bindHost":"127.0.0.1","listenPort":0,"targetHost":"127.0.0.1","targetPort":5432,"autoStart":true}`)
+	if savedTunnel.ID == "" || savedTunnel.Mode != "local" || savedTunnel.ListenPort != 0 || !savedTunnel.AutoStart {
 		t.Fatalf("bad saved tunnel: %+v", savedTunnel)
 	}
 	tunnels := call[[]models.TunnelView](t, "listTunnels", `{}`)
@@ -77,13 +77,20 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 		t.Fatalf("unexpected listTunnels: %+v", tunnels)
 	}
 
+	syncOv := call[models.SyncOverview](t, "getSyncOverview", `{}`)
+	if syncOv.ServerCount != 1 || syncOv.TunnelCount != 1 {
+		t.Fatalf("unexpected getSyncOverview counts: %+v", syncOv)
+	}
+
+	_ = call[bool](t, "sftpCancelTransfer", `{"sessionId":"none"}`)
+
 	latencies := call[[]models.ServerLatencyResult](t, "probeServersLatency", `{"serverIds":["`+srv.ID+`"]}`)
 	if len(latencies) != 1 || latencies[0].ServerID != srv.ID {
 		t.Fatalf("unexpected probeServersLatency: %+v", latencies)
 	}
 
 	snap := call[models.VaultSnapshotInfo](t, "createVaultSnapshot", `{"reason":"手动备份"}`)
-	if snap.ID == "" || snap.ServerCount != 1 {
+	if snap.ID == "" || snap.ServerCount != 1 || snap.TunnelCount != 1 {
 		t.Fatalf("unexpected createVaultSnapshot: %+v", snap)
 	}
 	snaps := call[[]models.VaultSnapshotInfo](t, "listVaultSnapshots", `{}`)
@@ -119,7 +126,7 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	if !json.Valid([]byte(upd)) {
 		t.Fatalf("checkUpdates invalid json: %s", upd)
 	}
-	if !updater.IsNewerVersion(testVersion, "2.2.1") || updater.IsNewerVersion(testVersion, "2.2.0") {
-		t.Fatal("version comparison for 2.2.0 broken")
+	if !updater.IsNewerVersion(testVersion, "2.2.2") || updater.IsNewerVersion(testVersion, "2.2.1") {
+		t.Fatal("version comparison for 2.2.1 broken")
 	}
 }
