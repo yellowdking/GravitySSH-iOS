@@ -42,13 +42,22 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
     private var scrollPixelAccum: CGFloat = 0
     private var pinchBaseFontSize: CGFloat = 14
     private let glyphCache = TerminalGlyphLookupCache()
+    private var skinObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = true
-        backgroundColor = AgPalette.uiBg
+        applyActiveSkinAppearance()
         contentMode = .redraw
         setupGestures()
+        skinObserver = NotificationCenter.default.addObserver(
+            forName: .agSkinDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.applyActiveSkinAppearance()
+            self?.setNeedsDisplay()
+        }
         onMarkedText = { [weak self] text, _ in
             self?.controller?.updateComposingPreview(text)
         }
@@ -62,8 +71,23 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
     }
 
     deinit {
+        if let skinObserver {
+            NotificationCenter.default.removeObserver(skinObserver)
+        }
         flingWorkItems.forEach { $0.cancel() }
         tapFlashWorkItem?.cancel()
+    }
+
+    private func applyActiveSkinAppearance() {
+        let skin = AgPalette.currentSkin
+        backgroundColor = TerminalColors.uiColor(TerminalColors.defaultBG(for: skin))
+        let targetKbAppearance: UIKeyboardAppearance = skin.isLight ? .light : .dark
+        if keyboardAppearance != targetKbAppearance {
+            keyboardAppearance = targetKbAppearance
+            if isFirstResponder {
+                reloadInputViews()
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -128,7 +152,10 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        ctx.setFillColor(AgPalette.uiBg.cgColor)
+        let skin = AgPalette.currentSkin
+        let defaultBG = TerminalColors.defaultBG(for: skin)
+        let bgComp = TerminalColors.components(defaultBG)
+        ctx.setFillColor(red: bgComp.r, green: bgComp.g, blue: bgComp.b, alpha: bgComp.a)
         ctx.fill(bounds)
         guard let ctrl = controller else { return }
 
@@ -161,8 +188,10 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                 let cell = row[c]
                 if cell.isContinuation { continue }
                 let span = cell.isWide ? 2 : 1
-                let cellBg = cell.effectiveBG
-                if cellBg != TerminalColors.defaultBG {
+                let cellBg = cell.inverse
+                    ? TerminalColors.resolveFG(cell.fg, skin: skin)
+                    : TerminalColors.resolveBG(cell.bg, skin: skin)
+                if cellBg != defaultBG {
                     if bgActive && cellBg == bgARGB && c == bgEnd {
                         bgEnd = c + span
                     } else {
@@ -197,7 +226,9 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                 if cell.isContinuation { continue }
                 if cell.isBlank { flushGlyphRun(); continue }
 
-                let fg = cell.effectiveFG
+                let fg = cell.inverse
+                    ? TerminalColors.resolveBG(cell.bg, skin: skin)
+                    : TerminalColors.resolveFG(cell.fg, skin: skin)
                 var singleGlyph: CGGlyph = 0
                 var canBatch = false
                 if !cell.isWide && (cell.combining?.isEmpty != false) {
@@ -231,7 +262,9 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
                 if cell.isContinuation { continue }
                 let span = cell.isWide ? 2 : 1
                 if cell.underline {
-                    let fg = cell.effectiveFG
+                    let fg = cell.inverse
+                        ? TerminalColors.resolveBG(cell.bg, skin: skin)
+                        : TerminalColors.resolveFG(cell.fg, skin: skin)
                     if ulActive && fg == ulColor && c == ulEnd {
                         ulEnd = c + span
                     } else {
