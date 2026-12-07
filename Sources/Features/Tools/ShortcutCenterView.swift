@@ -119,6 +119,7 @@ struct ShortcutCenterView: View {
         }
         .sheet(item: $pendingRun) { req in
             CommandRunConfirmSheet(request: req) { runRawCommand($0) }
+                .injectStores(app)
                 .presentationDetents([.medium, .large])
         }
         .alert(
@@ -229,12 +230,12 @@ struct ShortcutCenterView: View {
                         Task { _ = await tools.saveShortcut(updated) }
                     }
                     iconAction("play.fill", tint: AgPalette.green) {
-                        guard let sid = terminal.activeSessionId else {
+                        guard let active = terminal.activeSession, active.isConnected else {
                             toast.show("请先连接主机", isError: true)
                             return
                         }
                         Task {
-                            await tools.runShortcut(sc, sessionId: sid, execute: sc.autoExecute)
+                            await tools.runShortcut(sc, sessionId: active.sessionId, execute: sc.autoExecute)
                             router.selectedTab = .terminal
                         }
                     }
@@ -265,7 +266,7 @@ struct ShortcutCenterView: View {
                     }
                     Spacer()
                     iconAction("play.fill", tint: AgPalette.green) {
-                        guard terminal.activeSessionId != nil else {
+                        guard terminal.activeSession?.isConnected == true else {
                             toast.show("请先连接主机", isError: true)
                             return
                         }
@@ -316,7 +317,7 @@ struct ShortcutCenterView: View {
                     showShortcutEditor = true
                 }
                 iconAction("play.fill", tint: AgPalette.green) {
-                    guard terminal.activeSessionId != nil else {
+                    guard terminal.activeSession?.isConnected == true else {
                         toast.show("请先连接主机", isError: true)
                         return
                     }
@@ -330,11 +331,13 @@ struct ShortcutCenterView: View {
     }
 
     private func runRawCommand(_ command: String) {
-        guard let sid = terminal.activeSessionId else {
+        guard let active = terminal.activeSession, active.isConnected else {
             toast.show("请先连接主机", isError: true)
             return
         }
-        terminal.executeTerminalCommand(sessionId: sid, command: command)
+        Task {
+            await tools.runAdHocCommand(command, sessionId: active.sessionId, execute: true)
+        }
         router.selectedTab = .terminal
     }
 }
