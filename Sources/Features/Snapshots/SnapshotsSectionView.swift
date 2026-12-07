@@ -82,9 +82,14 @@ struct SnapshotsSectionView: View {
     private func snapshotRow(_ snap: VaultSnapshotInfo) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(Self.shortTime(snap.createdAt)) · 主机 \(snap.serverCount) · 密钥 \(snap.keyCount)")
-                    .font(AgFont.mono(12, weight: .medium))
+                Text(Self.shortTime(snap.createdAt))
+                    .font(AgFont.mono(12, weight: .semibold))
                     .foregroundColor(AgPalette.textPrimary)
+                    .lineLimit(1)
+
+                Text("主机 \(snap.serverCount) · 密钥 \(snap.keyCount) · 快捷 \(snap.shortcutCount) · 隧道 \(snap.tunnelCount)")
+                    .font(AgFont.mono(11.5))
+                    .foregroundColor(AgPalette.textSecondary)
                     .lineLimit(1)
 
                 if !snap.reason.isEmpty {
@@ -123,15 +128,35 @@ struct SnapshotsSectionView: View {
         )
     }
 
-    static func shortTime(_ iso: String) -> String {
+    private static let fmtLock = NSLock()
+    private static let isoFracFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlainFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    static func formatLocalTime(_ iso: String, timeZone: TimeZone = .current) -> String {
         let trimmed = iso.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "--" }
-        let clean = trimmed.replacingOccurrences(of: "T", with: " ")
-        if clean.count >= 16 {
-            let start = clean.index(clean.startIndex, offsetBy: 5)
-            let end = clean.index(clean.startIndex, offsetBy: 16)
-            return String(clean[start..<end])
+        fmtLock.lock()
+        let parsed = isoFracFormatter.date(from: trimmed) ?? isoPlainFormatter.date(from: trimmed)
+        fmtLock.unlock()
+        if let date = parsed {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.timeZone = timeZone
+            df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            return df.string(from: date)
         }
-        return clean
+        return trimmed.replacingOccurrences(of: "T", with: " ")
+    }
+
+    static func shortTime(_ iso: String) -> String {
+        formatLocalTime(iso, timeZone: .current)
     }
 }
