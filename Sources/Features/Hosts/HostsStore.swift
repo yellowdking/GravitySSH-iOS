@@ -10,6 +10,7 @@ final class HostsStore: ObservableObject {
     nonisolated let core: GravityCoreBridge
     let lock: LockStore
     let toast: ToastCenter
+    var onServerDeleted: (() async -> Void)?
 
     init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter) {
         self.core = core
@@ -33,8 +34,12 @@ final class HostsStore: ObservableObject {
     }
 
     func saveServer(_ req: ServerSaveRequest) async -> Bool {
+        let prev = servers.first(where: { $0.id == req.id })
         do {
             let saved: ServerView = try await core.call("saveServer", req)
+            if let prev, (prev.host != saved.host || prev.port != saved.port) {
+                latencies.removeValue(forKey: saved.id)
+            }
             if let idx = servers.firstIndex(where: { $0.id == saved.id }) { servers[idx] = saved }
             else { servers.append(saved) }
             await refresh()
@@ -51,6 +56,7 @@ final class HostsStore: ObservableObject {
             let _: Bool = try await core.call("deleteServer", ["id": id])
             servers.removeAll { $0.id == id }
             latencies.removeValue(forKey: id)
+            await onServerDeleted?()
             toast.show("已删除主机")
         } catch { toast.show(error.localizedDescription, isError: true) }
     }
