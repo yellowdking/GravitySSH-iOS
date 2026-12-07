@@ -20,6 +20,7 @@ extension TerminalStore {
                 return
             }
             let coreBridge = self.core
+            let bcast = self.broadcastBox
             let newSid = info.sessionId
             let ctrl = existingController ?? makeTerminalController(sessionId: newSid, cols: cols, rows: rows)
             if existingController != nil {
@@ -33,7 +34,8 @@ extension TerminalStore {
                 },
                 onInputLineChanged: { [weak self] line in
                     Task { @MainActor [weak self] in self?.handleInputLine(line, sessionId: newSid) }
-                }
+                },
+                onUserInput: { data in bcast.dispatch(fromSessionId: newSid, data: data, core: coreBridge) }
             )
 
             if newSid != sessionId {
