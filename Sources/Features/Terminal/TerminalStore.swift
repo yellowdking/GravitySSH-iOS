@@ -5,6 +5,16 @@ struct ConnectPayload: Codable, Sendable { let serverId: String; let cols: Int; 
 private struct ResizePayload: Codable, Sendable { let sessionId: String; let cols: Int; let rows: Int }
 private struct SuggestPayload: Codable, Sendable { let input: String; let serverId: String; let sessionId: String }
 struct TerminalBroadcastPayload: Codable, Sendable { let sessionIds: [String]; let data: String }
+private struct ComposeRunUpdatePayload: Codable, Sendable {
+    let sessionId: String
+    let dir: String
+    let mode: String
+    let images: [String]
+}
+private struct SetipPushListsPayload: Codable, Sendable {
+    let sessionId: String
+    let serverId: String
+}
 
 final class BroadcastRoutingBox: @unchecked Sendable {
     private let lock = NSLock()
@@ -69,6 +79,12 @@ final class TerminalStore: ObservableObject {
     @Published var sessionCwds: [String: String] = [:]
     @Published var pendingAutoOpenSftpSessionId: String? = nil
     @Published var liveFollowedCwdVersion: UInt64 = 0
+    @Published var composePromptsBySession: [String: ComposeUpdatePrompt] = [:]
+    @Published var dismissedComposeDirs: Set<String> = []
+    @Published var composeProgressBySession: [String: ComposeUpdateProgressEvent] = [:]
+    @Published var setipPromptsBySession: [String: SetipSyncPromptEvent] = [:]
+    @Published var dismissedSetipSessions: Set<String> = []
+    @Published var pushingSetipSessions: Set<String> = []
 
     nonisolated let core: GravityCoreBridge
     nonisolated let controllerRegistry = ControllerRegistry()
@@ -163,6 +179,12 @@ final class TerminalStore: ObservableObject {
         broadcastBox.reset()
         pendingAutoOpenSftpSessionId = nil
         completions.removeAll()
+        composePromptsBySession.removeAll()
+        dismissedComposeDirs.removeAll()
+        composeProgressBySession.removeAll()
+        setipPromptsBySession.removeAll()
+        dismissedSetipSessions.removeAll()
+        pushingSetipSessions.removeAll()
     }
 
     // MARK: - Core events
@@ -233,6 +255,163 @@ final class TerminalStore: ObservableObject {
         guard !path.isEmpty else { return }
         sessionCwds[sessionId] = path
         if let idx = sessions.firstIndex(where: { $0.sessionId == sessionId }) { sessions[idx].currentDir = path }
+        if let existing = composePromptsBySession[sessionId],
+           Self.normalizeRemoteDir(existing.dir) != Self.normalizeRemoteDir(path) {
+            composePromptsBySession.removeValue(forKey: sessionId)
+        }
+    }
+
+    static func normalizeRemoteDir(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/")
+        while s.count > 1 && s.hasSuffix("/") { s.removeLast() }
+        return s.isEmpty ? "/" : s
+    }
+
+    static func composeDismissKey(sessionId: String, dir: String) -> String {
+        "\(sessionId)|\(normalizeRemoteDir(dir))"
+    }
+
+    func activeComposeProgress(for sessionId: String?) -> ComposeUpdateProgressEvent? {
+        guard let sid = sessionId, !sid.isEmpty,
+              let prog = composeProgressBySession[sid],
+              !prog.done else { return nil }
+        return prog
+    }
+
+    var activeComposeProgress: ComposeUpdateProgressEvent? {
+        activeComposeProgress(for: activeSessionId)
+    }
+
+    func activeComposePrompt(for sessionId: String?) -> ComposeUpdatePrompt? {
+        guard let sid = sessionId, !sid.isEmpty,
+              let prompt = composePromptsBySession[sid],
+              !prompt.images.isEmpty else { return nil }
+        let curCwd = Self.normalizeRemoteDir(currentRemoteDir(for: sid))
+        let promptDir = Self.normalizeRemoteDir(prompt.dir)
+        guard curCwd == promptDir else { return nil }
+        let key = Self.composeDismissKey(sessionId: sid, dir: promptDir)
+        guard !dismissedComposeDirs.contains(key) else { return nil }
+        return prompt
+    }
+
+    var activeComposePrompt: ComposeUpdatePrompt? {
+        activeComposePrompt(for: activeSessionId)
+    }
+
+    func activeSetipPrompt(for sessionId: String?) -> SetipSyncPromptEvent? {
+        guard let sid = sessionId, !sid.isEmpty,
+              !dismissedSetipSessions.contains(sid),
+              let prompt = setipPromptsBySession[sid],
+              prompt.needsListRefresh else { return nil }
+        return prompt
+    }
+
+    var activeSetipPrompt: SetipSyncPromptEvent? {
+        activeSetipPrompt(for: activeSessionId)
+    }
+
+    func handleComposeUpdateAvailable(_ prompt: ComposeUpdatePrompt) {
+        let sid = prompt.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty, !prompt.images.isEmpty else { return }
+        composePromptsBySession[sid] = prompt
+    }
+
+    func handleComposeUpdateCleared(sessionId: String, dir: String) {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        if dir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            composePromptsBySession.removeValue(forKey: sid)
+        } else if let cur = composePromptsBySession[sid],
+                  Self.normalizeRemoteDir(cur.dir) == Self.normalizeRemoteDir(dir) {
+            composePromptsBySession.removeValue(forKey: sid)
+        }
+    }
+
+    func handleComposeUpdateProgress(_ prog: ComposeUpdateProgressEvent) {
+        let sid = prog.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        if prog.done {
+            composeProgressBySession.removeValue(forKey: sid)
+            if !prog.error.isEmpty {
+                toast.show(prog.error, isError: true)
+            } else if !prog.dir.isEmpty {
+                handleComposeUpdateCleared(sessionId: sid, dir: prog.dir)
+                toast.show(prog.message.isEmpty ? "已更新" : prog.message)
+            }
+        } else {
+            composeProgressBySession[sid] = prog
+        }
+    }
+
+    func dismissComposePrompt(sessionId: String, dir: String) {
+        let key = Self.composeDismissKey(sessionId: sessionId, dir: dir)
+        dismissedComposeDirs.insert(key)
+    }
+
+    func runComposeUpdate(sessionId: String, prompt: ComposeUpdatePrompt, mode: String) async {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        let targetImages = prompt.images.filter(\.hasUpdate).map(\.image)
+        let images = targetImages.isEmpty ? prompt.images.map(\.image) : targetImages
+        composeProgressBySession[sid] = ComposeUpdateProgressEvent(
+            sessionId: sid,
+            dir: prompt.dir,
+            mode: mode,
+            stage: "start",
+            percent: 0,
+            message: mode == "proxy" ? "拉取镜像..." : "更新编排...",
+            done: false
+        )
+        do {
+            let _: Bool = try await core.call(
+                "composeRunUpdate",
+                ComposeRunUpdatePayload(sessionId: sid, dir: prompt.dir, mode: mode, images: images)
+            )
+            composeProgressBySession.removeValue(forKey: sid)
+            handleComposeUpdateCleared(sessionId: sid, dir: prompt.dir)
+            toast.show("更新完成")
+        } catch {
+            composeProgressBySession.removeValue(forKey: sid)
+            toast.show(error.localizedDescription, isError: true)
+        }
+    }
+
+    func handleSetipSyncPrompt(_ prompt: SetipSyncPromptEvent) {
+        let sid = prompt.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        if prompt.needsListRefresh {
+            setipPromptsBySession[sid] = prompt
+        } else {
+            setipPromptsBySession.removeValue(forKey: sid)
+        }
+    }
+
+    func dismissSetipPrompt(sessionId: String) {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        dismissedSetipSessions.insert(sid)
+        setipPromptsBySession.removeValue(forKey: sid)
+    }
+
+    func refreshAndPushSetipLists(sessionId: String) async {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty, !pushingSetipSessions.contains(sid) else { return }
+        pushingSetipSessions.insert(sid)
+        defer { pushingSetipSessions.remove(sid) }
+        let serverId = setipPromptsBySession[sid]?.serverId
+            ?? sessions.first(where: { $0.sessionId == sid })?.serverId
+            ?? ""
+        do {
+            let _: SetipListCacheStatus? = try? await core.callEmpty("setipRefreshLists")
+            let _: SetipServerConfig = try await core.call(
+                "setipPushLists",
+                SetipPushListsPayload(sessionId: sid, serverId: serverId)
+            )
+            setipPromptsBySession.removeValue(forKey: sid)
+            toast.show("已更新并推送")
+        } catch {
+            toast.show(error.localizedDescription, isError: true)
+        }
     }
 
     /// Invoked when local OSC-7 parser detects a remote CWD change: ALWAYS report to Go Core for path autocomplete,
@@ -345,7 +524,7 @@ final class TerminalStore: ObservableObject {
                   seq == self.completionReqSeq,
                   self.activeSessionId == sessionId,
                   self.effectiveInputLine(for: sessionId) == input else { return }
-            self.completions = Array(items.prefix(5))
+            self.completions = Array(items.prefix(8))
         }
     }
 
@@ -497,6 +676,12 @@ final class TerminalStore: ObservableObject {
         terminalControllers.removeValue(forKey: sessionId)
         sessionMetrics.removeValue(forKey: sessionId)
         sessionCwds.removeValue(forKey: sessionId)
+        composePromptsBySession.removeValue(forKey: sessionId)
+        composeProgressBySession.removeValue(forKey: sessionId)
+        setipPromptsBySession.removeValue(forKey: sessionId)
+        dismissedSetipSessions.remove(sessionId)
+        pushingSetipSessions.remove(sessionId)
+        dismissedComposeDirs = dismissedComposeDirs.filter { !$0.hasPrefix("\(sessionId)|") }
         if pendingAutoOpenSftpSessionId == sessionId { pendingAutoOpenSftpSessionId = nil }
         sessions.removeAll { $0.sessionId == sessionId }
         if activeSessionId == sessionId { activeSessionId = sessions.last?.sessionId }
