@@ -304,24 +304,6 @@ private struct ActiveTerminalSessionContainer: View {
                         .allowsHitTesting(false)
                 }
 
-                if shouldShowAutocomplete {
-                    AutocompletePopupView(
-                        suggestions: terminal.completions,
-                        inputLine: ctrl.currentInputLine,
-                        cursorRow: ctrl.snapshot.cursorRow,
-                        cursorCol: ctrl.snapshot.cursorCol,
-                        cellWidth: cellWidth,
-                        cellHeight: cellHeight,
-                        canvasSize: canvasSize,
-                        padX: TerminalCanvasUIView.padX,
-                        padY: TerminalCanvasUIView.padY,
-                        onSelect: { item in
-                            _ = acceptCompletionIfVisible(item)
-                        },
-                        onDismiss: { dismissedInputLine = ctrl.currentInputLine }
-                    )
-                }
-
                 if let selection = ctrl.selection {
                     SelectionToolbarView(
                         selection: selection,
@@ -363,6 +345,8 @@ private struct ActiveTerminalSessionContainer: View {
 
             Divider().overlay(AgPalette.border)
 
+            smartAutocompleteOrPromptBar
+
             if ctrl.nanoDetected && ctrl.alternateScreen {
                 NanoQuickActionBar(onSendCtrl: { ctrl.sendCtrl($0) }, onSendRaw: { ctrl.sendRawString($0) })
                 Divider().overlay(AgPalette.border)
@@ -401,6 +385,60 @@ private struct ActiveTerminalSessionContainer: View {
                     onCancel: { ctrl.cancelPendingPaste() }
                 )
             }
+        }
+    }
+
+    @ViewBuilder
+    private var smartAutocompleteOrPromptBar: some View {
+        if let prog = terminal.activeComposeProgress(for: session.sessionId) {
+            ComposeInlineProgressBarView(progress: prog)
+            Divider().overlay(AgPalette.border)
+        } else if shouldShowAutocomplete {
+            AutocompletePopupView(
+                suggestions: terminal.completions,
+                inputLine: ctrl.currentInputLine,
+                cursorRow: ctrl.snapshot.cursorRow,
+                cursorCol: ctrl.snapshot.cursorCol,
+                cellWidth: cellWidth,
+                cellHeight: cellHeight,
+                canvasSize: canvasSize,
+                padX: TerminalCanvasUIView.padX,
+                padY: TerminalCanvasUIView.padY,
+                onSelect: { item in
+                    _ = acceptCompletionIfVisible(item)
+                },
+                onDismiss: { dismissedInputLine = ctrl.currentInputLine }
+            )
+            Divider().overlay(AgPalette.border)
+        } else if terminal.completions.isEmpty,
+                  !ctrl.isTuiSuppressed,
+                  let composePrompt = terminal.activeComposePrompt(for: session.sessionId) {
+            ComposeUpdatePromptBarView(
+                prompt: composePrompt,
+                onDirectUpdate: {
+                    Task { await terminal.runComposeUpdate(sessionId: session.sessionId, prompt: composePrompt, mode: "direct") }
+                },
+                onProxyUpdate: {
+                    Task { await terminal.runComposeUpdate(sessionId: session.sessionId, prompt: composePrompt, mode: "proxy") }
+                },
+                onDismiss: {
+                    terminal.dismissComposePrompt(sessionId: session.sessionId, dir: composePrompt.dir)
+                }
+            )
+            Divider().overlay(AgPalette.border)
+        } else if terminal.completions.isEmpty,
+                  !ctrl.isTuiSuppressed,
+                  terminal.activeSetipPrompt(for: session.sessionId) != nil {
+            SetipSyncPromptBarView(
+                isPushing: terminal.pushingSetipSessions.contains(session.sessionId),
+                onPush: {
+                    Task { await terminal.refreshAndPushSetipLists(sessionId: session.sessionId) }
+                },
+                onDismiss: {
+                    terminal.dismissSetipPrompt(sessionId: session.sessionId)
+                }
+            )
+            Divider().overlay(AgPalette.border)
         }
     }
 
