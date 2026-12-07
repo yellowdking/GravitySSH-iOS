@@ -90,12 +90,14 @@ enum TerminalModes {
 
     static func isSecretPrompt(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 240, let last = trimmed.last else { return false }
-        guard last == ":" || last == "：" || last == "?" || last == "？" else { return false }
+        guard !trimmed.isEmpty, trimmed.count <= 240 else { return false }
+        let low = trimmed.lowercased()
+        if low.contains("[sudo]") { return true }
+        guard let last = trimmed.last,
+              last == ":" || last == "：" || last == "?" || last == "？" else { return false }
         for kw in ["密码", "口令", "验证码", "通行短语", "安全码"] where trimmed.contains(kw) {
             return true
         }
-        let low = trimmed.lowercased()
         for kw in [
             "password", "passwd", "passphrase", "passcode",
             "verification code", "authenticator code", "security code",
@@ -105,6 +107,74 @@ enum TerminalModes {
             return true
         }
         return containsASCIIWord(low, "pin") || containsASCIIWord(low, "otp")
+    }
+
+    static func extractBaseCommand(_ submittedLine: String) -> String {
+        let trimmed = submittedLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        var i = 0
+        while i < tokens.count {
+            let tok = tokens[i]
+            if tok.contains("=") && !tok.hasPrefix("-") && !tok.hasPrefix("/") {
+                i += 1
+                continue
+            }
+            let base = ((tok as NSString).lastPathComponent).lowercased()
+            if base == "command" || base == "time" || base == "nohup" || base == "exec" {
+                i += 1
+                continue
+            }
+            if base == "sudo" || base == "env" {
+                i += 1
+                while i < tokens.count {
+                    let f = tokens[i]
+                    if f == "--" { i += 1; break }
+                    if f.hasPrefix("-") {
+                        if base == "sudo" && ["-u", "-g", "-C", "-p", "-t", "-h", "-D", "-r", "--user", "--group", "--chdir", "--prompt"].contains(f) {
+                            i += 2
+                        } else if base == "env" && ["-u", "-C", "--unset", "--chdir"].contains(f) {
+                            i += 2
+                        } else {
+                            i += 1
+                        }
+                        continue
+                    }
+                    if base == "env" && f.contains("=") {
+                        i += 1
+                        continue
+                    }
+                    break
+                }
+                continue
+            }
+            return base
+        }
+        return ""
+    }
+
+    static func isMultiplexerCommand(_ submittedLine: String) -> Bool {
+        let base = extractBaseCommand(submittedLine)
+        return base == "tmux" || base == "screen"
+    }
+
+    static func extractPromptResyncCommand(prefixBeforeCursor: String, trailingBlank: Bool) -> String? {
+        guard trailingBlank, !prefixBeforeCursor.isEmpty else { return nil }
+        let markers = ["❯ ", "➜ ", "$ ", "# ", "% "]
+        var bestEnd: String.Index? = nil
+        for marker in markers {
+            if let range = prefixBeforeCursor.range(of: marker, options: .backwards) {
+                if let currentBest = bestEnd {
+                    if range.upperBound > currentBest {
+                        bestEnd = range.upperBound
+                    }
+                } else {
+                    bestEnd = range.upperBound
+                }
+            }
+        }
+        guard let splitIdx = bestEnd else { return nil }
+        return String(prefixBeforeCursor[splitIdx...])
     }
 
     private static func containsASCIIWord(_ s: String, _ word: String) -> Bool {
