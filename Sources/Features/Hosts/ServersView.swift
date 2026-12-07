@@ -19,6 +19,7 @@ struct ServersView: View {
     @State private var searchText = ""
     @State private var editorContext: ServerEditorContext?
     @State private var deletingServer: ServerView?
+    @State private var showBatchSheet = false
 
     private var canLockVault: Bool {
         lock.lockState.hasPassword || lock.biometricUnlockEnabled
@@ -92,6 +93,31 @@ struct ServersView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if !hosts.servers.isEmpty {
+                        Button {
+                            Task { await hosts.probeLatency() }
+                        } label: {
+                            if hosts.isProbingLatency {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: AgPalette.cyan))
+                                    .scaleEffect(0.78)
+                            } else {
+                                Text("测速")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(AgPalette.cyan)
+                            }
+                        }
+                        .disabled(hosts.isProbingLatency)
+
+                        Button {
+                            showBatchSheet = true
+                        } label: {
+                            Text("批量")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(AgPalette.indigoLight)
+                        }
+                    }
+
                     if canLockVault {
                         Button {
                             Task { await lock.lockNow() }
@@ -120,6 +146,10 @@ struct ServersView: View {
                     hasSavedJumpPassword: ctx.hasJumpPassword
                 )
                 .injectStores(app)
+            }
+            .sheet(isPresented: $showBatchSheet) {
+                BatchExecSheet()
+                    .injectStores(app)
             }
             .alert(
                 "删除主机",
@@ -184,6 +214,7 @@ struct ServersView: View {
                     ForEach(items) { server in
                         ServerCardRow(
                             server: server,
+                            latency: hosts.latencies[server.id],
                             onConnect: { connectToServer(server) },
                             onEdit: { openEditEditor(server) },
                             onDuplicate: { openDuplicateEditor(server) },
@@ -319,10 +350,16 @@ struct ServersView: View {
 
 private struct ServerCardRow: View {
     let server: ServerView
+    let latency: ServerLatencyResult?
     let onConnect: () -> Void
     let onEdit: () -> Void
     let onDuplicate: () -> Void
     let onDelete: () -> Void
+
+    private func latencyColor(_ ms: Int64) -> Color {
+        if ms >= 250 { return AgPalette.amber }
+        return AgPalette.green
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -348,6 +385,15 @@ private struct ServerCardRow: View {
                     }
                     if server.jumpHost.mode != .none {
                         AgBadge(text: "跳板", color: AgPalette.violet)
+                    }
+                    if server.tmuxAutoAttach {
+                        AgBadge(text: "tmux", color: AgPalette.cyan)
+                    }
+                    if let latency {
+                        AgBadge(
+                            text: latency.reachable ? "\(latency.latencyMs)ms" : "超时",
+                            color: latency.reachable ? latencyColor(latency.latencyMs) : AgPalette.red
+                        )
                     }
                 }
                 .padding(.top, 1)
