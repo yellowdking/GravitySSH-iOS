@@ -18,6 +18,10 @@ final class AppCoordinator: ObservableObject {
     let tools: ToolsStore
     let sync: SyncStore
     let diagnostics: DiagnosticsStore
+    let tunnels: TunnelsStore
+    let ops: OpsStore
+    let batch: BatchStore
+    let snapshots: SnapshotsStore
 
     nonisolated let core: GravityCoreBridge
     nonisolated let keychain: KeychainMasterKeyStore
@@ -52,6 +56,10 @@ final class AppCoordinator: ObservableObject {
         self.tools = ToolsStore(core: core, lock: lock, toast: toast, terminal: terminal)
         self.sync = SyncStore(core: core, lock: lock, toast: toast)
         self.diagnostics = DiagnosticsStore(core: core, toast: toast)
+        self.tunnels = TunnelsStore(core: core, lock: lock, toast: toast)
+        self.ops = OpsStore(core: core, lock: lock, toast: toast)
+        self.batch = BatchStore(core: core, lock: lock, toast: toast)
+        self.snapshots = SnapshotsStore(core: core, lock: lock, toast: toast)
         wireStores()
     }
 
@@ -63,6 +71,7 @@ final class AppCoordinator: ObservableObject {
         }
         lock.onLockedCleanup = { [weak self] in self?.resetAllStores() }
         sync.onDataImported = { [weak self] in await self?.refreshAll() }
+        snapshots.onSnapshotRestored = { [weak self] in await self?.refreshAll() }
         // Forward child changes so views observing the coordinator refresh too.
         lock.$lockState.dropFirst().sink { [weak self] _ in self?.terminal.syncIdleTimerState() }.store(in: &cancellables)
     }
@@ -76,6 +85,10 @@ final class AppCoordinator: ObservableObject {
         tools.reset()
         settings.reset()
         diagnostics.reset()
+        tunnels.reset()
+        ops.reset()
+        batch.reset()
+        snapshots.reset()
         terminal.syncIdleTimerState()
     }
 
@@ -152,7 +165,9 @@ final class AppCoordinator: ObservableObject {
         async let s: Void = settings.refresh()
         async let t: Void = tools.refresh()
         async let o: Void = sync.refreshOverview()
-        _ = await (h, k, s, t, o)
+        async let tn: Void = tunnels.refresh()
+        async let sn: Void = snapshots.refresh()
+        _ = await (h, k, s, t, o, tn, sn)
         guard !lock.isLocked, lock.loadEpoch == epoch else { return }
         Task { [weak self] in await self?.sync.refreshSyncInboxQuietly() }
     }
@@ -181,6 +196,8 @@ final class AppCoordinator: ObservableObject {
             if let status = env.status { sync.handleFlow(status) }
         case "history:updated":
             if !lock.isLocked { Task { await tools.refreshHistory(serverId: env.serverId ?? "") } }
+        case "tunnel:status":
+            if let tunnel = env.tunnel { tunnels.applyTunnelEvent(tunnel) }
         case "vault:locked":
             lock.applyLockedUICleanup()
         default:
@@ -201,7 +218,8 @@ final class AppCoordinator: ObservableObject {
             router.isSceneActive = false
             if lock.enteredBackgroundAt == nil { lock.enteredBackgroundAt = Date() }
             if protected || lock.isLocked { lock.showPrivacyShield = true }
-            let hasWork = terminal.hasActiveWork || sftp.hasActiveTransfers || sync.activeSyncFlow?.isActiveFlow == true
+            let hasWork = terminal.hasActiveWork || sftp.hasActiveTransfers
+                || sync.activeSyncFlow?.isActiveFlow == true || tunnels.hasRunningTunnels || batch.isExecuting
             bgGuard.handleDidEnterBackground(hasActiveWork: hasWork)
         case .active:
             router.isSceneActive = true
@@ -248,6 +266,10 @@ struct StoreInjection: ViewModifier {
             .environmentObject(app.tools)
             .environmentObject(app.sync)
             .environmentObject(app.diagnostics)
+            .environmentObject(app.tunnels)
+            .environmentObject(app.ops)
+            .environmentObject(app.batch)
+            .environmentObject(app.snapshots)
     }
 }
 
