@@ -417,29 +417,15 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
     private func wireCallbacks(_ view: TerminalCanvasUIView) {
         let ctrl = controller
         let guardPaste = pasteGuardEnabled
-        view.onCommitText = { text in
-            ctrl.selection = nil
-            ctrl.sendText(text)
-        }
-        view.onPasteText = { raw in
-            ctrl.selection = nil
-            ctrl.scrollToBottom()
-            ctrl.pasteText(raw, pasteGuardEnabled: guardPaste)
-        }
-        view.onSendRawSequence = { seq in
-            ctrl.selection = nil
-            ctrl.sendRawString(seq)
-        }
-        view.onSendSpecialKey = { key in
-            ctrl.selection = nil
-            ctrl.sendKey(key)
-        }
+        view.onCommitText = { text in ctrl.selection = nil; ctrl.sendText(text) }
+        view.onPasteText = { raw in ctrl.selection = nil; ctrl.scrollToBottom(); ctrl.pasteText(raw, pasteGuardEnabled: guardPaste) }
+        view.onSendRawSequence = { seq in ctrl.selection = nil; ctrl.sendRawString(seq) }
+        view.onSendSpecialKey = { key in ctrl.selection = nil; ctrl.sendKey(key) }
         view.onHardwareArrow = { dir, hwCtrl, hwAlt in
             ctrl.selection = nil
             ctrl.scrollToBottom()
             if hwCtrl || hwAlt || ctrl.ctrlActive || ctrl.altActive {
-                let useC = hwCtrl || ctrl.ctrlActive
-                let useA = hwAlt || ctrl.altActive
+                let useC = hwCtrl || ctrl.ctrlActive; let useA = hwAlt || ctrl.altActive
                 if ctrl.ctrlActive { ctrl.toggleCtrl() }
                 if ctrl.altActive { ctrl.toggleAlt() }
                 let mod = 1 + (useA ? 2 : 0) + (useC ? 4 : 0)
@@ -463,9 +449,7 @@ struct TerminalRenderRepresentable: UIViewRepresentable {
         view.onFontSizeCommitted = onFontSizeCommitted
         view.onCanvasMetricsChanged = onCanvasMetrics
         view.onResponderStateChanged = { active in
-            if keyboardFocused != active {
-                DispatchQueue.main.async { keyboardFocused = active }
-            }
+            if keyboardFocused != active { DispatchQueue.main.async { keyboardFocused = active } }
         }
     }
 }
