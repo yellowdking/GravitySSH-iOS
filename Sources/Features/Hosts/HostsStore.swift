@@ -1,0 +1,52 @@
+import Combine
+import Foundation
+
+@MainActor
+final class HostsStore: ObservableObject {
+    @Published var servers: [ServerView] = []
+
+    nonisolated let core: GravityCoreBridge
+    let lock: LockStore
+    let toast: ToastCenter
+
+    init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter) {
+        self.core = core
+        self.lock = lock
+        self.toast = toast
+    }
+
+    func refresh() async {
+        if let list: [ServerView] = try? await core.callEmpty("listServers") { servers = list }
+    }
+
+    func reset() { servers.removeAll() }
+
+    func saveServer(_ req: ServerSaveRequest) async -> Bool {
+        do {
+            let saved: ServerView = try await core.call("saveServer", req)
+            if let idx = servers.firstIndex(where: { $0.id == saved.id }) { servers[idx] = saved }
+            else { servers.append(saved) }
+            await refresh()
+            toast.show("已保存主机")
+            return true
+        } catch {
+            toast.show(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
+    func deleteServer(_ id: String) async {
+        do {
+            let _: Bool = try await core.call("deleteServer", ["id": id])
+            servers.removeAll { $0.id == id }
+            toast.show("已删除主机")
+        } catch { toast.show(error.localizedDescription, isError: true) }
+    }
+
+    func testConnection(_ req: ServerSaveRequest) async -> (Bool, String) {
+        do {
+            let msg: String = try await core.call("testServerConnection", req)
+            return (true, msg.isEmpty ? "连接成功" : msg)
+        } catch { return (false, error.localizedDescription) }
+    }
+}
