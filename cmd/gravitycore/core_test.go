@@ -12,7 +12,7 @@ import (
 	"github.com/yellowdking/GravitySSH/core/updater"
 )
 
-const testVersion = "2.2.2"
+const testVersion = "2.3.0"
 
 func call[T any](t *testing.T, method, payload string) T {
 	t.Helper()
@@ -126,7 +126,28 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	if !json.Valid([]byte(upd)) {
 		t.Fatalf("checkUpdates invalid json: %s", upd)
 	}
-	if !updater.IsNewerVersion(testVersion, "2.2.3") || updater.IsNewerVersion(testVersion, "2.2.2") {
-		t.Fatal("version comparison for 2.2.2 broken")
+	if !updater.IsNewerVersion(testVersion, "2.3.1") || updater.IsNewerVersion(testVersion, "2.3.0") {
+		t.Fatal("version comparison for 2.3.0 broken")
+	}
+
+	// v2.3.0 RPC smoke checks: App Proxy settings, testAppProxy, setipGetCacheStatus, setipSaveCombo, setipSaveServerConfig
+	proxyRes := call[models.ProxyTestResult](t, "testAppProxy", `{}`)
+	if proxyRes.OK || proxyRes.Message == "" {
+		t.Fatalf("expected unconfigured testAppProxy result, got %+v", proxyRes)
+	}
+	cacheSt := call[models.SetipListCacheStatus](t, "setipGetCacheStatus", `{}`)
+	if len(cacheSt.Provinces) != 34 {
+		t.Fatalf("expected 34 provinces in setipGetCacheStatus, got %d", len(cacheSt.Provinces))
+	}
+	savedCombo := call[models.SetipComboPreset](t, "setipSaveCombo", `{"name":"两广","regions":["gd","gx"]}`)
+	if savedCombo.ID == "" || savedCombo.ComboKey != "gd_gx" {
+		t.Fatalf("unexpected setipSaveCombo: %+v", savedCombo)
+	}
+	savedSetipCfg := call[models.SetipServerConfig](t, "setipSaveServerConfig", `{"serverId":"`+srv.ID+`","mode":"local","rules":[{"ports":"80,443","regions":"gd,gx","enabled":true}]}`)
+	if savedSetipCfg.ServerID != srv.ID || len(savedSetipCfg.Rules) != 1 {
+		t.Fatalf("unexpected setipSaveServerConfig: %+v", savedSetipCfg)
+	}
+	if !call[bool](t, "setipDeleteCombo", `{"id":"`+savedCombo.ID+`"}`) {
+		t.Fatal("setipDeleteCombo returned false")
 	}
 }
