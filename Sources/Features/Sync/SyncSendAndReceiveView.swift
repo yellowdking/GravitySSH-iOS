@@ -4,9 +4,6 @@ import UIKit
 struct SyncSendTabView: View {
     @EnvironmentObject private var sync: SyncStore
     @EnvironmentObject private var toast: ToastCenter
-    @EnvironmentObject private var hosts: HostsStore
-    @EnvironmentObject private var keys: KeysStore
-    @EnvironmentObject private var tools: ToolsStore
     @State private var sendMode = 1
     @State private var includeCustomRelay = true
 
@@ -54,7 +51,8 @@ struct SyncSendTabView: View {
                 AgSwitchRow(title: "附带自定义中继", isOn: $includeCustomRelay)
             }
 
-            Text("\(hosts.servers.count) 主机 · \(keys.sshKeys.count) 密钥 · \(tools.shortcuts.count) 快捷命令 · \(tools.templates.count) 模板")
+            let ov = sync.syncOverview
+            Text("待发送：\(ov.serverCount) 主机 · \(ov.keyCount) 密钥 · \(ov.shortcutCount) 快捷命令 · \(ov.tunnelCount) 隧道")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundColor(AgPalette.cyan)
 
