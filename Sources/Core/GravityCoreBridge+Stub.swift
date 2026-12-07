@@ -192,6 +192,17 @@ extension GravityCoreBridge {
             return try ok(stub.diagnostics.map { "\($0.timestamp) \($0.level) \($0.domain)/\($0.stage) \($0.code)" }.joined(separator: "\n"))
         case "clearDiagnostics":
             stub.diagnostics.removeAll(); return try ok(true)
+        case "suggestCommands":
+            if !stub.settings.autocompleteEnabled { return try ok([CompletionItem]()) }
+            struct Req: Decodable { let input: String; let serverId: String?; let sessionId: String? }
+            let req = (try? JSONDecoder().decode(Req.self, from: pData)) ?? Req(input: "", serverId: nil, sessionId: nil)
+            let q = req.input.trimmingCharacters(in: .whitespacesAndNewlines)
+            if q.isEmpty { return try ok([CompletionItem]()) }
+            var out: [CompletionItem] = []
+            for cmd in ["docker", "git", "systemctl", "ls", "cd", "nginx"] where cmd.hasPrefix(q.lowercased()) {
+                out.append(CompletionItem(command: cmd, description: "命令", category: "命令", source: "builtin", insertText: cmd + " ", score: 300))
+            }
+            return try ok(Array(out.prefix(5)))
         case "getSchemas":
             return try ok([String]())
         default:
