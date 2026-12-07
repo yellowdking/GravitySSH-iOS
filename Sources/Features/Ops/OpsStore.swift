@@ -56,6 +56,12 @@ final class OpsStore: ObservableObject {
         lastErrorBySession.removeAll()
     }
 
+    func pruneClosedSessions(activeSessionIds: Set<String>) {
+        snapshotsBySession = snapshotsBySession.filter { activeSessionIds.contains($0.key) }
+        loadingSessions = loadingSessions.filter { activeSessionIds.contains($0) }
+        lastErrorBySession = lastErrorBySession.filter { activeSessionIds.contains($0.key) }
+    }
+
     func inspect(sessionId: String, section: String = "all") async {
         let epoch = lock.loadEpoch
         guard !sessionId.isEmpty, !lock.isLocked else { return }
@@ -95,7 +101,7 @@ final class OpsStore: ObservableObject {
                 OpsKillPayload(sessionId: sessionId, pid: pid, force: force)
             )
             toast.show("已结束进程")
-            await inspect(sessionId: sessionId, section: "processes")
+            await inspect(sessionId: sessionId, section: "all")
             return true
         } catch {
             toast.show(error.localizedDescription, isError: true)
