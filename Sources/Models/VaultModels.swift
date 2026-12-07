@@ -270,6 +270,12 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
     var autoSwitchEnglishIme: Bool
     var checkUpdatesOnStartup: Bool
     var syncRelayUrl: String
+    var appProxyEnabled: Bool
+    var appProxyType: String
+    var appProxyHost: String
+    var appProxyPort: Int
+    var appProxyUsername: String
+    var appProxyPassword: String
 
     init(
         autocompleteEnabled: Bool = true, autocompleteFromHistory: Bool = true, autoOpenSftp: Bool = false,
@@ -277,7 +283,10 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
         defaultKeepAliveSeconds: Int = 30, maxHistoryEntries: Int = 2000, recordCommands: Bool = true,
         monitorBarEnabled: Bool = true, sftpFollowTerminal: Bool = true, pasteGuardEnabled: Bool = true,
         keywordHighlightEnabled: Bool = true, autoSwitchEnglishIme: Bool = false,
-        checkUpdatesOnStartup: Bool = true, syncRelayUrl: String = ""
+        checkUpdatesOnStartup: Bool = true, syncRelayUrl: String = "",
+        appProxyEnabled: Bool = false, appProxyType: String = "http",
+        appProxyHost: String = "", appProxyPort: Int = 0,
+        appProxyUsername: String = "", appProxyPassword: String = ""
     ) {
         self.autocompleteEnabled = autocompleteEnabled; self.autocompleteFromHistory = autocompleteFromHistory
         self.autoOpenSftp = autoOpenSftp; self.terminalFontFamily = terminalFontFamily
@@ -287,6 +296,12 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
         self.pasteGuardEnabled = pasteGuardEnabled; self.keywordHighlightEnabled = keywordHighlightEnabled
         self.autoSwitchEnglishIme = autoSwitchEnglishIme; self.checkUpdatesOnStartup = checkUpdatesOnStartup
         self.syncRelayUrl = syncRelayUrl
+        self.appProxyEnabled = appProxyEnabled
+        self.appProxyType = appProxyType
+        self.appProxyHost = appProxyHost
+        self.appProxyPort = appProxyPort
+        self.appProxyUsername = appProxyUsername
+        self.appProxyPassword = appProxyPassword
     }
 
     enum CodingKeys: String, CodingKey {
@@ -294,6 +309,7 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
         case terminalFontSize, defaultKeepAliveSeconds, maxHistoryEntries, recordCommands
         case monitorBarEnabled, sftpFollowTerminal, pasteGuardEnabled, keywordHighlightEnabled
         case autoSwitchEnglishIme, checkUpdatesOnStartup, syncRelayUrl
+        case appProxyEnabled, appProxyType, appProxyHost, appProxyPort, appProxyUsername, appProxyPassword
     }
 
     init(from decoder: Decoder) throws {
@@ -313,6 +329,13 @@ struct AppSettings: Codable, Equatable, Hashable, Sendable {
         autoSwitchEnglishIme = c.decodeBool(.autoSwitchEnglishIme, default: false)
         checkUpdatesOnStartup = c.decodeBool(.checkUpdatesOnStartup, default: true)
         syncRelayUrl = c.decodeString(.syncRelayUrl)
+        appProxyEnabled = c.decodeBool(.appProxyEnabled, default: false)
+        let rawProxyType = c.decodeString(.appProxyType, default: "http").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        appProxyType = (rawProxyType == "socks5") ? "socks5" : "http"
+        appProxyHost = c.decodeString(.appProxyHost)
+        appProxyPort = max(0, min(65535, c.decodeInt(.appProxyPort, default: 0)))
+        appProxyUsername = c.decodeString(.appProxyUsername)
+        appProxyPassword = c.decodeString(.appProxyPassword)
     }
 }
 
