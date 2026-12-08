@@ -4,9 +4,9 @@ import UIKit
 enum AgLiquidGlassStyle {
     static let cardSheen = LinearGradient(
         colors: [
-            Color.white.opacity(0.56),
-            Color.white.opacity(0.16),
-            Color(red: 0.78, green: 0.92, blue: 1.0).opacity(0.32)
+            Color(red: 0.74, green: 0.79, blue: 0.85).opacity(0.32),
+            Color(red: 0.68, green: 0.74, blue: 0.81).opacity(0.18),
+            Color(red: 0.62, green: 0.70, blue: 0.79).opacity(0.28)
         ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
@@ -14,9 +14,9 @@ enum AgLiquidGlassStyle {
 
     static let cardMeniscusRim = LinearGradient(
         colors: [
-            Color.white.opacity(0.96),
-            Color.white.opacity(0.38),
-            Color(red: 0.52, green: 0.80, blue: 1.0).opacity(0.72)
+            Color.white.opacity(0.66),
+            Color.white.opacity(0.20),
+            Color(red: 0.06, green: 0.09, blue: 0.16).opacity(0.22)
         ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
@@ -24,8 +24,8 @@ enum AgLiquidGlassStyle {
 
     static let controlMeniscusRim = LinearGradient(
         colors: [
-            Color.white.opacity(0.88),
-            Color(red: 140.0 / 255.0, green: 194.0 / 255.0, blue: 248.0 / 255.0).opacity(0.55)
+            Color.white.opacity(0.58),
+            Color(red: 0.06, green: 0.09, blue: 0.16).opacity(0.18)
         ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
@@ -33,9 +33,9 @@ enum AgLiquidGlassStyle {
 
     static let liquidBlueGel = LinearGradient(
         colors: [
-            Color(red: 0x3A / 255.0, green: 0xA4 / 255.0, blue: 0xFF / 255.0),
-            Color(red: 0x00 / 255.0, green: 0x7A / 255.0, blue: 0xFF / 255.0),
-            Color(red: 0x00 / 255.0, green: 0x66 / 255.0, blue: 0xDC / 255.0)
+            Color(red: 0x25 / 255.0, green: 0x78 / 255.0, blue: 0xDB / 255.0),
+            Color(red: 0x0B / 255.0, green: 0x63 / 255.0, blue: 0xCE / 255.0),
+            Color(red: 0x08 / 255.0, green: 0x52 / 255.0, blue: 0xB0 / 255.0)
         ],
         startPoint: .top,
         endPoint: .bottom
@@ -53,8 +53,8 @@ enum AgLiquidGlassStyle {
 
     static let gelSpecularRim = LinearGradient(
         colors: [
-            Color.white.opacity(0.82),
-            Color.white.opacity(0.15)
+            Color.white.opacity(0.62),
+            Color.white.opacity(0.10)
         ],
         startPoint: .top,
         endPoint: .bottom
@@ -113,7 +113,7 @@ struct AgCard<Content: View>: View {
                 }
             }
             .shadow(
-                color: isGlass ? Color(red: 0.05, green: 0.23, blue: 0.48).opacity(0.10) : .clear,
+                color: isGlass ? Color(red: 0.06, green: 0.09, blue: 0.16).opacity(0.16) : .clear,
                 radius: isGlass ? 14 : 0,
                 x: 0,
                 y: isGlass ? 6 : 0
@@ -176,7 +176,7 @@ struct AgChip: View {
                                 .fill(.ultraThinMaterial)
                                 .overlay(
                                     Capsule(style: .continuous)
-                                        .fill(Color.white.opacity(0.28))
+                                        .fill(AgLiquidGlassStyle.cardSheen)
                                 )
                         }
                     } else {
@@ -334,7 +334,7 @@ struct AgSecondaryButton: View {
                         .fill(.ultraThinMaterial)
                         .overlay(
                             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                .fill(Color.white.opacity(0.32))
+                                .fill(AgLiquidGlassStyle.cardSheen)
                         )
                 } else {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -349,7 +349,7 @@ struct AgSecondaryButton: View {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.90), tint.opacity(0.45)],
+                                colors: [Color.white.opacity(0.62), tint.opacity(0.45)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
@@ -440,7 +440,7 @@ struct AgTextField: View {
                         .fill(.ultraThinMaterial)
                         .overlay(
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Color.white.opacity(0.36))
+                                .fill(AgLiquidGlassStyle.cardSheen)
                         )
                 } else {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -522,7 +522,7 @@ struct AgSegmentedPicker<T: Hashable>: View {
                     .fill(.ultraThinMaterial)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.28))
+                            .fill(AgLiquidGlassStyle.cardSheen)
                     )
             } else {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
