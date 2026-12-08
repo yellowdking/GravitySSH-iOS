@@ -85,6 +85,11 @@ final class TerminalStore: ObservableObject {
     @Published var setipPromptsBySession: [String: SetipSyncPromptEvent] = [:]
     @Published var dismissedSetipSessions: Set<String> = []
     @Published var pushingSetipSessions: Set<String> = []
+    @Published var remoteProxyBySession: [String: RemoteProxyStatus] = [:]
+    @Published var togglingProxySessions: Set<String> = []
+    @Published var systemUpdatingSessions: Set<String> = []
+    @Published var proxyDownloadProgressBySession: [String: ProxyDownloadProgressEvent] = [:]
+    @Published var proxyDownloadingSessions: Set<String> = []
 
     nonisolated let core: GravityCoreBridge
     nonisolated let controllerRegistry = ControllerRegistry()
@@ -185,6 +190,11 @@ final class TerminalStore: ObservableObject {
         setipPromptsBySession.removeAll()
         dismissedSetipSessions.removeAll()
         pushingSetipSessions.removeAll()
+        remoteProxyBySession.removeAll()
+        togglingProxySessions.removeAll()
+        systemUpdatingSessions.removeAll()
+        proxyDownloadProgressBySession.removeAll()
+        proxyDownloadingSessions.removeAll()
     }
 
     // MARK: - Core events
@@ -302,7 +312,7 @@ final class TerminalStore: ObservableObject {
         guard let sid = sessionId, !sid.isEmpty,
               !dismissedSetipSessions.contains(sid),
               let prompt = setipPromptsBySession[sid],
-              prompt.needsListRefresh else { return nil }
+              (prompt.needsListRefresh || prompt.needsScriptUpgrade == true) else { return nil }
         return prompt
     }
 
@@ -379,7 +389,7 @@ final class TerminalStore: ObservableObject {
     func handleSetipSyncPrompt(_ prompt: SetipSyncPromptEvent) {
         let sid = prompt.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sid.isEmpty else { return }
-        if prompt.needsListRefresh {
+        if prompt.needsListRefresh || prompt.needsScriptUpgrade == true {
             setipPromptsBySession[sid] = prompt
         } else {
             setipPromptsBySession.removeValue(forKey: sid)
@@ -409,6 +419,91 @@ final class TerminalStore: ObservableObject {
             )
             setipPromptsBySession.removeValue(forKey: sid)
             toast.show("已更新并推送")
+        } catch {
+            toast.show(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - v2.5.0 Session Proxy & Proxy Download
+
+    func remoteProxyStatus(for sessionId: String) -> RemoteProxyStatus {
+        remoteProxyBySession[sessionId] ?? RemoteProxyStatus(
+            sessionId: sessionId,
+            viaAppProxy: settings.appProxyEnabled && !settings.appProxyHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && settings.appProxyPort > 0
+        )
+    }
+
+    func handleRemoteProxyStatus(_ status: RemoteProxyStatus) {
+        let sid = status.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        remoteProxyBySession[sid] = status
+    }
+
+    func handleProxyDownloadProgress(_ prog: ProxyDownloadProgressEvent) {
+        let sid = prog.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        if prog.done {
+            proxyDownloadProgressBySession.removeValue(forKey: sid)
+            if !prog.error.isEmpty {
+                toast.show(prog.error, isError: true)
+            }
+        } else {
+            proxyDownloadProgressBySession[sid] = prog
+        }
+    }
+
+    @discardableResult
+    func sessionProxyGetStatus(sessionId: String) async throws -> RemoteProxyStatus {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let st = try await core.sessionProxyGetStatus(sessionId: sid)
+        if !lock.isLocked && !sid.isEmpty {
+            remoteProxyBySession[sid] = st
+        }
+        return st
+    }
+
+    @discardableResult
+    func sessionProxySetEnabled(sessionId: String, enabled: Bool, injectEnv: Bool = true) async throws -> RemoteProxyStatus {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        togglingProxySessions.insert(sid)
+        defer { togglingProxySessions.remove(sid) }
+        let st = try await core.sessionProxySetEnabled(sessionId: sid, enabled: enabled, injectEnv: injectEnv)
+        if !lock.isLocked && !sid.isEmpty {
+            remoteProxyBySession[sid] = st
+        }
+        return st
+    }
+
+    @discardableResult
+    func sessionProxySystemUpdate(sessionId: String, mode: String) async throws -> RemoteProxyStatus {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        systemUpdatingSessions.insert(sid)
+        defer { systemUpdatingSessions.remove(sid) }
+        let st = try await core.sessionProxySystemUpdate(sessionId: sid, mode: mode)
+        if !lock.isLocked && !sid.isEmpty {
+            remoteProxyBySession[sid] = st
+        }
+        return st
+    }
+
+    @discardableResult
+    func sessionProxyDownload(_ req: ProxyDownloadRequest) async throws -> ProxyDownloadResult {
+        let sid = req.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        proxyDownloadingSessions.insert(sid)
+        defer {
+            proxyDownloadingSessions.remove(sid)
+            proxyDownloadProgressBySession.removeValue(forKey: sid)
+        }
+        return try await core.sessionProxyDownload(req)
+    }
+
+    func toggleSessionProxy(sessionId: String) async {
+        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty, !togglingProxySessions.contains(sid) else { return }
+        let nextEnabled = !(remoteProxyBySession[sid]?.enabled ?? false)
+        do {
+            let st = try await sessionProxySetEnabled(sessionId: sid, enabled: nextEnabled, injectEnv: true)
+            toast.show(st.enabled ? "已开启会话代理" : "已关闭会话代理")
         } catch {
             toast.show(error.localizedDescription, isError: true)
         }
@@ -613,6 +708,7 @@ final class TerminalStore: ObservableObject {
         if settings.autocompleteEnabled && !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             fetchCompletions(input: line, sessionId: sessionId, immediate: true)
         }
+        Task { _ = try? await sessionProxyGetStatus(sessionId: sessionId) }
     }
 
     func connect(server: ServerView, cols: Int = 80, rows: Int = 24) async {
@@ -660,6 +756,7 @@ final class TerminalStore: ObservableObject {
             }
             activeSessionId = info.sessionId
             if settings.autoOpenSftp { pendingAutoOpenSftpSessionId = info.sessionId }
+            Task { _ = try? await sessionProxyGetStatus(sessionId: info.sessionId) }
             await settingsStore.refreshSSHCache()
             await hosts.refresh()
         } catch {
@@ -681,6 +778,11 @@ final class TerminalStore: ObservableObject {
         setipPromptsBySession.removeValue(forKey: sessionId)
         dismissedSetipSessions.remove(sessionId)
         pushingSetipSessions.remove(sessionId)
+        remoteProxyBySession.removeValue(forKey: sessionId)
+        togglingProxySessions.remove(sessionId)
+        systemUpdatingSessions.remove(sessionId)
+        proxyDownloadProgressBySession.removeValue(forKey: sessionId)
+        proxyDownloadingSessions.remove(sessionId)
         dismissedComposeDirs = dismissedComposeDirs.filter { !$0.hasPrefix("\(sessionId)|") }
         if pendingAutoOpenSftpSessionId == sessionId { pendingAutoOpenSftpSessionId = nil }
         sessions.removeAll { $0.sessionId == sessionId }
