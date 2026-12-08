@@ -106,14 +106,14 @@ final class OpsStore: ObservableObject {
 
     func pruneClosedSessions(activeSessionIds: Set<String>) {
         snapshotsBySession = snapshotsBySession.filter { activeSessionIds.contains($0.key) }
-        loadingSessions = loadingSessions.filter { activeSessionIds.contains($0.key) }
+        loadingSessions = loadingSessions.filter { activeSessionIds.contains($0) }
         lastErrorBySession = lastErrorBySession.filter { activeSessionIds.contains($0.key) }
         proxyPullProgressBySession = proxyPullProgressBySession.filter { activeSessionIds.contains($0.key) }
         setipInspectBySession = setipInspectBySession.filter { activeSessionIds.contains($0.key) }
-        setipLoadingSessions = setipLoadingSessions.filter { activeSessionIds.contains($0.key) }
-        pushingSetipSessions = pushingSetipSessions.filter { activeSessionIds.contains($0.key) }
-        applyingSetipSessions = applyingSetipSessions.filter { activeSessionIds.contains($0.key) }
-        togglingSetipPauseSessions = togglingSetipPauseSessions.filter { activeSessionIds.contains($0.key) }
+        setipLoadingSessions = setipLoadingSessions.filter { activeSessionIds.contains($0) }
+        pushingSetipSessions = pushingSetipSessions.filter { activeSessionIds.contains($0) }
+        applyingSetipSessions = applyingSetipSessions.filter { activeSessionIds.contains($0) }
+        togglingSetipPauseSessions = togglingSetipPauseSessions.filter { activeSessionIds.contains($0) }
         proxyDownloadProgressBySession = proxyDownloadProgressBySession.filter { activeSessionIds.contains($0.key) }
     }
 
