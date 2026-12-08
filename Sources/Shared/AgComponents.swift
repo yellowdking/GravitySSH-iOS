@@ -292,7 +292,8 @@ struct AgSegmentedPicker<T: Hashable>: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        let compact = options.count >= 5
+        HStack(spacing: compact ? 3 : 4) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, pair in
                 let isSelected = selection == pair.0
                 Button {
@@ -303,9 +304,11 @@ struct AgSegmentedPicker<T: Hashable>: View {
                     }
                 } label: {
                     Text(pair.1)
-                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                        .font(.system(size: compact ? 12.5 : 13.5, weight: isSelected ? .semibold : .medium))
                         .foregroundColor(isSelected ? .white : AgPalette.textSecondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .padding(.horizontal, compact ? 3 : 4)
                         .frame(maxWidth: .infinity)
                         .frame(height: 34)
                         .background(
