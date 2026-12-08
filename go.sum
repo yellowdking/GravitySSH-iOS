@@ -15,8 +15,8 @@ github.com/stretchr/objx v0.4.0/go.mod h1:YvHI0jy2hoMjB+UWwv71VJQ9isScKT/TqJzVSS
 github.com/stretchr/testify v1.7.1/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.8.0 h1:pSgiaMZlXftHpm5L7V1+rVB+AZJydKsMxsQBIJw4PKk=
 github.com/stretchr/testify v1.8.0/go.mod h1:yNjHg4UonilssWZ8iaSj1OCr/vHnekPRkoO+kdMU+MU=
-github.com/yellowdking/GravitySSH/core v0.0.0-20261207193304-e66a453da6e8 h1:Y6XC+cYLsO+xeZn9at9G5HEu+sUdNAmZs6PU0FLSUTc=
-github.com/yellowdking/GravitySSH/core v0.0.0-20261207193304-e66a453da6e8/go.mod h1:uQ0m/1VsS7eT/50zyHAT+D0UsFc0JqPEch5lSDB+7TI=
+github.com/yellowdking/GravitySSH/core v0.0.0-20261208002754-92f63937305d h1:4U8coBOKq6OiZV2vz3wCwVeM55Wx+9roarqeznQdqgc=
+github.com/yellowdking/GravitySSH/core v0.0.0-20261208002754-92f63937305d/go.mod h1:uQ0m/1VsS7eT/50zyHAT+D0UsFc0JqPEch5lSDB+7TI=
 github.com/yellowdking/synctool v0.5.0 h1:1xURX43JRNf3bPDsFtEjmagceQ6Kk/X6ZMqywmyO/1M=
 github.com/yellowdking/synctool v0.5.0/go.mod h1:Er9Z40i1HWOpEBogWkvky2Ry6tvy/hNsUIVjqyiOnlI=
 github.com/yuin/goldmark v1.4.13/go.mod h1:6yULJ656Px+3vBD8DxQVa3kxgyrAnzto9xy5taEt/CY=
