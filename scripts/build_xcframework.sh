@@ -70,9 +70,9 @@ EOF
   <key>CFBundlePackageType</key>
   <string>FMWK</string>
   <key>CFBundleShortVersionString</key>
-  <string>${VER:-2.5.1}</string>
+  <string>${VER:-2.5.2}</string>
   <key>CFBundleVersion</key>
-  <string>${BUILD_NUM:-20501}</string>
+  <string>${BUILD_NUM:-20502}</string>
   <key>CFBundleSupportedPlatforms</key>
   <array>
     <string>${platform_name}</string>
