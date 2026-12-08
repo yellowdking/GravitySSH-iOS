@@ -75,15 +75,31 @@ struct ServersView: View {
                     AgHaptics.lightTap()
                     openCreateEditor()
                 } label: {
+                    let isGlass = AgPalette.currentSkin.isGlass
                     Image(systemName: "plus")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 52, height: 52)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(AgPalette.indigo)
+                        .background {
+                            if isGlass {
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .fill(AgLiquidGlassStyle.liquidBlueGel)
+                            } else {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(AgPalette.indigo)
+                            }
+                        }
+                        .overlay {
+                            if isGlass {
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .strokeBorder(AgLiquidGlassStyle.gelSpecularRim, lineWidth: 1)
+                            }
+                        }
+                        .shadow(
+                            color: isGlass ? Color(red: 0, green: 0.48, blue: 1.0).opacity(0.32) : .black.opacity(0.35),
+                            radius: isGlass ? 10 : 8,
+                            y: 4
                         )
-                        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 18)
@@ -206,14 +222,25 @@ struct ServersView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(AgPalette.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(AgPalette.border, lineWidth: 1)
-        )
+        .background {
+            if AgPalette.currentSkin.isGlass {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.34)))
+            } else {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(AgPalette.surface)
+            }
+        }
+        .overlay {
+            if AgPalette.currentSkin.isGlass {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(AgLiquidGlassStyle.controlMeniscusRim, lineWidth: 1.1)
+            } else {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(AgPalette.border, lineWidth: 1)
+            }
+        }
     }
 
     private var serverList: some View {
@@ -442,15 +469,35 @@ private struct ServerCardRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AgPalette.card)
+        .background {
+            if AgPalette.currentSkin.isGlass {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(AgLiquidGlassStyle.cardSheen)
+                    )
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(AgPalette.card)
+            }
+        }
+        .overlay {
+            if AgPalette.currentSkin.isGlass {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(AgLiquidGlassStyle.cardMeniscusRim, lineWidth: 1.2)
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(AgPalette.border, lineWidth: 1)
+            }
+        }
+        .shadow(
+            color: AgPalette.currentSkin.isGlass ? Color(red: 0.05, green: 0.23, blue: 0.48).opacity(0.08) : .clear,
+            radius: AgPalette.currentSkin.isGlass ? 12 : 0,
+            x: 0,
+            y: AgPalette.currentSkin.isGlass ? 5 : 0
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(AgPalette.border, lineWidth: 1)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: AgPalette.currentSkin.isGlass ? 16 : 14, style: .continuous))
         .onTapGesture(perform: onConnect)
     }
 }
