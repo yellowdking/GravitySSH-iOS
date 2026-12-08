@@ -247,6 +247,7 @@ struct SetipServerConfig: Codable, Equatable, Hashable, Sendable {
     var npmGroups: [String]
     var npmCfRealIp: Bool
     var lastPushedListAt: String
+    var lastPushedScriptVersion: String?
     var lastAppliedAt: String
 
     init(
@@ -260,6 +261,7 @@ struct SetipServerConfig: Codable, Equatable, Hashable, Sendable {
         npmGroups: [String] = [],
         npmCfRealIp: Bool = false,
         lastPushedListAt: String = "",
+        lastPushedScriptVersion: String? = nil,
         lastAppliedAt: String = ""
     ) {
         self.serverId = serverId
@@ -272,12 +274,13 @@ struct SetipServerConfig: Codable, Equatable, Hashable, Sendable {
         self.npmGroups = npmGroups
         self.npmCfRealIp = npmCfRealIp
         self.lastPushedListAt = lastPushedListAt
+        self.lastPushedScriptVersion = lastPushedScriptVersion
         self.lastAppliedAt = lastAppliedAt
     }
 
     enum CodingKeys: String, CodingKey {
         case serverId, mode, rules, forwards, whitelistV4, whitelistV6
-        case enableNpm, npmGroups, npmCfRealIp, lastPushedListAt, lastAppliedAt
+        case enableNpm, npmGroups, npmCfRealIp, lastPushedListAt, lastPushedScriptVersion, lastAppliedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -293,6 +296,7 @@ struct SetipServerConfig: Codable, Equatable, Hashable, Sendable {
         npmGroups = c.decodeArray(.npmGroups)
         npmCfRealIp = c.decodeBool(.npmCfRealIp)
         lastPushedListAt = c.decodeString(.lastPushedListAt)
+        lastPushedScriptVersion = try? c.decodeIfPresent(String.self, forKey: .lastPushedScriptVersion)
         lastAppliedAt = c.decodeString(.lastAppliedAt)
     }
 }
@@ -300,6 +304,8 @@ struct SetipServerConfig: Codable, Equatable, Hashable, Sendable {
 struct SetipListCacheStatus: Codable, Equatable, Hashable, Sendable {
     var ready: Bool
     var updatedAt: String
+    var scriptVersion: String?
+    var scriptSha256: String?
     var fileCount: Int
     var comboCount: Int
     var totalBytes: Int64
@@ -309,6 +315,8 @@ struct SetipListCacheStatus: Codable, Equatable, Hashable, Sendable {
     init(
         ready: Bool = false,
         updatedAt: String = "",
+        scriptVersion: String? = nil,
+        scriptSha256: String? = nil,
         fileCount: Int = 0,
         comboCount: Int = 0,
         totalBytes: Int64 = 0,
@@ -317,6 +325,8 @@ struct SetipListCacheStatus: Codable, Equatable, Hashable, Sendable {
     ) {
         self.ready = ready
         self.updatedAt = updatedAt
+        self.scriptVersion = scriptVersion
+        self.scriptSha256 = scriptSha256
         self.fileCount = fileCount
         self.comboCount = comboCount
         self.totalBytes = totalBytes
@@ -325,13 +335,15 @@ struct SetipListCacheStatus: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case ready, updatedAt, fileCount, comboCount, totalBytes, combos, provinces
+        case ready, updatedAt, scriptVersion, scriptSha256, fileCount, comboCount, totalBytes, combos, provinces
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ready = c.decodeBool(.ready)
         updatedAt = c.decodeString(.updatedAt)
+        scriptVersion = try? c.decodeIfPresent(String.self, forKey: .scriptVersion)
+        scriptSha256 = try? c.decodeIfPresent(String.self, forKey: .scriptSha256)
         fileCount = c.decodeInt(.fileCount)
         comboCount = c.decodeInt(.comboCount)
         totalBytes = c.decodeInt64(.totalBytes)
@@ -345,6 +357,8 @@ struct SetipInspectResult: Codable, Equatable, Hashable, Sendable {
     var serverId: String
     var installed: Bool
     var version: String
+    var localScriptVersion: String?
+    var needsScriptUpgrade: Bool?
     var mode: String
     var paused: Bool
     var enableCron: Bool
@@ -364,6 +378,8 @@ struct SetipInspectResult: Codable, Equatable, Hashable, Sendable {
         serverId: String = "",
         installed: Bool = false,
         version: String = "",
+        localScriptVersion: String? = nil,
+        needsScriptUpgrade: Bool? = nil,
         mode: String = "local",
         paused: Bool = false,
         enableCron: Bool = false,
@@ -382,6 +398,8 @@ struct SetipInspectResult: Codable, Equatable, Hashable, Sendable {
         self.serverId = serverId
         self.installed = installed
         self.version = version
+        self.localScriptVersion = localScriptVersion
+        self.needsScriptUpgrade = needsScriptUpgrade
         self.mode = mode
         self.paused = paused
         self.enableCron = enableCron
@@ -399,7 +417,7 @@ struct SetipInspectResult: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case serverId, installed, version, mode, paused, enableCron
+        case serverId, installed, version, localScriptVersion, needsScriptUpgrade, mode, paused, enableCron
         case rules, forwards, whitelistV4, whitelistV6, enableNpm, npmGroups, npmCfRealIp
         case cacheFileCount, serverListUpdatedAt, localListUpdatedAt, needsListPush
     }
@@ -409,6 +427,8 @@ struct SetipInspectResult: Codable, Equatable, Hashable, Sendable {
         serverId = c.decodeString(.serverId)
         installed = c.decodeBool(.installed)
         version = c.decodeString(.version)
+        localScriptVersion = try? c.decodeIfPresent(String.self, forKey: .localScriptVersion)
+        needsScriptUpgrade = try? c.decodeIfPresent(Bool.self, forKey: .needsScriptUpgrade)
         let rawMode = c.decodeString(.mode, default: "local")
         mode = rawMode == "server" ? "server" : "local"
         paused = c.decodeBool(.paused)
@@ -433,6 +453,9 @@ struct SetipSyncPromptEvent: Codable, Equatable, Hashable, Sendable {
     var serverName: String
     var serverListAt: String
     var localListAt: String
+    var serverScriptVersion: String?
+    var localScriptVersion: String?
+    var needsScriptUpgrade: Bool?
     var needsListRefresh: Bool
 
     init(
@@ -441,6 +464,9 @@ struct SetipSyncPromptEvent: Codable, Equatable, Hashable, Sendable {
         serverName: String = "",
         serverListAt: String = "",
         localListAt: String = "",
+        serverScriptVersion: String? = nil,
+        localScriptVersion: String? = nil,
+        needsScriptUpgrade: Bool? = nil,
         needsListRefresh: Bool = false
     ) {
         self.sessionId = sessionId
@@ -448,11 +474,15 @@ struct SetipSyncPromptEvent: Codable, Equatable, Hashable, Sendable {
         self.serverName = serverName
         self.serverListAt = serverListAt
         self.localListAt = localListAt
+        self.serverScriptVersion = serverScriptVersion
+        self.localScriptVersion = localScriptVersion
+        self.needsScriptUpgrade = needsScriptUpgrade
         self.needsListRefresh = needsListRefresh
     }
 
     enum CodingKeys: String, CodingKey {
-        case sessionId, serverId, serverName, serverListAt, localListAt, needsListRefresh
+        case sessionId, serverId, serverName, serverListAt, localListAt
+        case serverScriptVersion, localScriptVersion, needsScriptUpgrade, needsListRefresh
     }
 
     init(from decoder: Decoder) throws {
@@ -462,6 +492,9 @@ struct SetipSyncPromptEvent: Codable, Equatable, Hashable, Sendable {
         serverName = c.decodeString(.serverName)
         serverListAt = c.decodeString(.serverListAt)
         localListAt = c.decodeString(.localListAt)
+        serverScriptVersion = try? c.decodeIfPresent(String.self, forKey: .serverScriptVersion)
+        localScriptVersion = try? c.decodeIfPresent(String.self, forKey: .localScriptVersion)
+        needsScriptUpgrade = try? c.decodeIfPresent(Bool.self, forKey: .needsScriptUpgrade)
         needsListRefresh = c.decodeBool(.needsListRefresh)
     }
 }
