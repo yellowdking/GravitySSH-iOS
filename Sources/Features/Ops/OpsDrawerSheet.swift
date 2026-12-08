@@ -6,6 +6,7 @@ private enum OpsTab: Int, Hashable {
     case processes = 1
     case containers = 2
     case setip = 3
+    case proxy = 4
 }
 
 private struct ContainerLogsItem: Identifiable {
@@ -85,11 +86,12 @@ struct OpsDrawerSheet: View {
                             (.ports, "端口 \(snap.ports.count)"),
                             (.processes, "进程 \(snap.processes.count)"),
                             (.containers, "容器 \(snap.containers.count)"),
-                            (.setip, "区域限制")
+                            (.setip, "区域限制"),
+                            (.proxy, "代理加速")
                         ]
                     )
 
-                    if selectedTab != .setip {
+                    if selectedTab != .setip && selectedTab != .proxy {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 13))
@@ -120,7 +122,7 @@ struct OpsDrawerSheet: View {
                 .padding(.vertical, 10)
                 .background(AgPalette.surface)
 
-                if selectedTab != .setip, let err = ops.lastErrorBySession[session.sessionId], !err.isEmpty {
+                if selectedTab != .setip && selectedTab != .proxy, let err = ops.lastErrorBySession[session.sessionId], !err.isEmpty {
                     AgBanner(text: err, color: AgPalette.red)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
@@ -143,6 +145,8 @@ struct OpsDrawerSheet: View {
                         Task {
                             if selectedTab == .setip {
                                 await ops.loadSetipState(sessionId: session.sessionId, serverId: session.serverId)
+                            } else if selectedTab == .proxy {
+                                _ = try? await app.terminal.sessionProxyGetStatus(sessionId: session.sessionId)
                             } else {
                                 await ops.inspect(sessionId: session.sessionId, section: "all")
                             }
@@ -219,6 +223,8 @@ struct OpsDrawerSheet: View {
             containersTabContent
         case .setip:
             OpsSetipTabView(session: session)
+        case .proxy:
+            OpsProxyTabView(session: session, onDismissSheet: { dismiss() })
         }
     }
 
