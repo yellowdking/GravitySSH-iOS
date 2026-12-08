@@ -95,6 +95,10 @@ struct TerminalToolbarView: View {
     let canBroadcast: Bool
     let broadcastEnabled: Bool
     var runningTunnelCount: Int = 0
+    var sessionProxyEnabled: Bool = false
+    var sessionProxyListenPort: Int = 0
+    var sessionProxyToggling: Bool = false
+    var onToggleSessionProxy: () -> Void = {}
     let onOpenSftp: () -> Void
     let onOpenOps: () -> Void
     let onOpenTunnels: () -> Void
@@ -179,6 +183,19 @@ struct TerminalToolbarView: View {
                         icon: "gauge.with.needle", dotColor: nil, text: "运维",
                         active: false, activeColor: AgPalette.cyan, action: onOpenOps
                     )
+
+                    pillButton(
+                        icon: "network",
+                        dotColor: nil,
+                        text: sessionProxyEnabled && sessionProxyListenPort > 0
+                            ? "代理 :\(sessionProxyListenPort)"
+                            : "会话代理",
+                        active: sessionProxyEnabled,
+                        activeColor: AgPalette.cyan,
+                        action: onToggleSessionProxy
+                    )
+                    .opacity(sessionProxyToggling ? 0.65 : 1.0)
+                    .disabled(sessionProxyToggling)
 
                     pillButton(
                         icon: "point.3.connected.trianglepath.dotted", dotColor: nil,
