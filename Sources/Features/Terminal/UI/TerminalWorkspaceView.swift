@@ -186,6 +186,10 @@ private struct ActiveTerminalSessionContainer: View {
         return targets.contains(session.sessionId) ? targets.count : 0
     }
 
+    private var activeRemoteProxy: RemoteProxyStatus {
+        terminal.remoteProxyStatus(for: session.sessionId)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             TerminalToolbarView(
@@ -202,6 +206,16 @@ private struct ActiveTerminalSessionContainer: View {
                 canBroadcast: terminal.sessions.count >= 2,
                 broadcastEnabled: terminal.broadcastEnabled,
                 runningTunnelCount: activeTunnelCount,
+                sessionProxyEnabled: activeRemoteProxy.enabled,
+                sessionProxyListenPort: activeRemoteProxy.listenPort,
+                sessionProxyToggling: terminal.togglingProxySessions.contains(session.sessionId),
+                onToggleSessionProxy: {
+                    if session.isConnected {
+                        Task { await terminal.toggleSessionProxy(sessionId: session.sessionId) }
+                    } else {
+                        toast.show("会话未连接", isError: true)
+                    }
+                },
                 onOpenSftp: { openConnectedSheet { showSftpSheet = true } },
                 onOpenOps: { openConnectedSheet { showOpsSheet = true } },
                 onOpenTunnels: { keyboardFocused = false; AgKeyboard.dismiss(); showTunnelsSheet = true },
@@ -363,6 +377,7 @@ private struct ActiveTerminalSessionContainer: View {
             )
         }
         .task(id: session.sessionId) {
+            _ = try? await terminal.sessionProxyGetStatus(sessionId: session.sessionId)
             while !Task.isCancelled {
                 if settingsStore.settings.monitorBarEnabled && !monitorCollapsed {
                     await terminal.pollMetricsIfNeeded(sessionId: session.sessionId)
@@ -428,8 +443,9 @@ private struct ActiveTerminalSessionContainer: View {
             Divider().overlay(AgPalette.border)
         } else if terminal.completions.isEmpty,
                   !ctrl.isTuiSuppressed,
-                  terminal.activeSetipPrompt(for: session.sessionId) != nil {
+                  let setipPrompt = terminal.activeSetipPrompt(for: session.sessionId) {
             SetipSyncPromptBarView(
+                prompt: setipPrompt,
                 isPushing: terminal.pushingSetipSessions.contains(session.sessionId),
                 onPush: {
                     Task { await terminal.refreshAndPushSetipLists(sessionId: session.sessionId) }
