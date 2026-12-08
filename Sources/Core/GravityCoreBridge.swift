@@ -47,6 +47,8 @@ struct CoreEventEnvelope: Decodable, Sendable {
     let setipPrompt: SetipSyncPromptEvent?
     let composePrompt: ComposeUpdatePrompt?
     let composeProgress: ComposeUpdateProgressEvent?
+    let remoteProxy: RemoteProxyStatus?
+    let proxyDownload: ProxyDownloadProgressEvent?
 }
 
 final class GravityCoreBridge: @unchecked Sendable {
@@ -149,6 +151,45 @@ final class GravityCoreBridge: @unchecked Sendable {
 
     func callEmpty<Resp: Decodable & Sendable>(_ method: String) async throws -> Resp {
         try await call(method, EmptyPayload())
+    }
+
+    // MARK: - v2.5.0 Session Proxy & Proxy Download RPCs
+
+    private struct SessionProxyStatusPayload: Codable, Sendable {
+        let sessionId: String
+    }
+
+    private struct SessionProxySetEnabledPayload: Codable, Sendable {
+        let sessionId: String
+        let enabled: Bool
+        let injectEnv: Bool
+    }
+
+    private struct SessionProxySystemUpdatePayload: Codable, Sendable {
+        let sessionId: String
+        let mode: String
+    }
+
+    func sessionProxyGetStatus(sessionId: String) async throws -> RemoteProxyStatus {
+        try await call("sessionProxyGetStatus", SessionProxyStatusPayload(sessionId: sessionId))
+    }
+
+    func sessionProxySetEnabled(sessionId: String, enabled: Bool, injectEnv: Bool = true) async throws -> RemoteProxyStatus {
+        try await call(
+            "sessionProxySetEnabled",
+            SessionProxySetEnabledPayload(sessionId: sessionId, enabled: enabled, injectEnv: injectEnv)
+        )
+    }
+
+    func sessionProxySystemUpdate(sessionId: String, mode: String) async throws -> RemoteProxyStatus {
+        try await call(
+            "sessionProxySystemUpdate",
+            SessionProxySystemUpdatePayload(sessionId: sessionId, mode: mode)
+        )
+    }
+
+    func sessionProxyDownload(_ req: ProxyDownloadRequest) async throws -> ProxyDownloadResult {
+        try await call("sessionProxyDownload", req)
     }
 
     func writeInput(sessionId: String, data: Data) {
