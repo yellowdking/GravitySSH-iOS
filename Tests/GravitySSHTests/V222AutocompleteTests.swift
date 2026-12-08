@@ -19,7 +19,7 @@ final class V222AutocompleteTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-v222-\(tag)",
-            appVersion: "2.5.1",
+            appVersion: "2.5.2",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator()
