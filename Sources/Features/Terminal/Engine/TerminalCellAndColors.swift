@@ -128,18 +128,18 @@ enum TerminalColors {
     static func defaultFG(for skin: AgSkin) -> UInt32 {
         switch skin {
         case .dark: return 0xFFE6EAF5
-        case .minimalLight: return 0xFF1E293B
-        case .appleGlass: return 0xFF0C1B33
-        case .celadonJade: return 0xFF102A23
+        case .minimalLight: return 0xFF151D28
+        case .appleGlass: return 0xFF101A29
+        case .celadonJade: return 0xFF10241E
         }
     }
 
     static func defaultBG(for skin: AgSkin) -> UInt32 {
         switch skin {
         case .dark: return 0xFF0B0D12
-        case .minimalLight: return 0xFFFAFAFC
-        case .appleGlass: return 0xFFEDF6FF
-        case .celadonJade: return 0xFFF2F8F5
+        case .minimalLight: return 0xFFD4D9E1
+        case .appleGlass: return 0xFFC2CBD7
+        case .celadonJade: return 0xFFCAD7D1
         }
     }
 
@@ -147,7 +147,7 @@ enum TerminalColors {
         switch skin {
         case .dark: return 0xFF818CF8
         case .minimalLight: return 0xFF334155
-        case .appleGlass: return 0xFF007AFF
+        case .appleGlass: return 0xFF0B63CE
         case .celadonJade: return 0xFF0D9488
         }
     }
@@ -156,7 +156,7 @@ enum TerminalColors {
         switch skin {
         case .dark: return 0xFF38BDF8
         case .minimalLight: return 0xFF0284C7
-        case .appleGlass: return 0xFF007AFF
+        case .appleGlass: return 0xFF0B63CE
         case .celadonJade: return 0xFF0D9488
         }
     }
@@ -278,8 +278,8 @@ enum TerminalColors {
         let g = Double((argb >> 8) & 0xFF) / 255.0
         let b = Double(argb & 0xFF) / 255.0
         let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        guard luma > 0.58 else { return argb }
-        let targetLuma = max(0.24, 0.58 - (luma - 0.58) * 0.72)
+        guard luma > 0.44 else { return argb }
+        let targetLuma = max(0.18, 0.44 - (luma - 0.44) * 0.56)
         let scale = targetLuma / max(0.001, luma)
         let nr = Int((r * scale * 255.0).rounded())
         let ng = Int((g * scale * 255.0).rounded())
