@@ -83,7 +83,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = settingsStore.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.5.1" }
+        if trimmed.isEmpty { return "v2.5.2" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
@@ -212,7 +212,7 @@ struct SettingsView: View {
                                         .fill(.ultraThinMaterial)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .fill(isSelected ? AgPalette.indigo.opacity(0.14) : Color.white.opacity(0.32))
+                                                .fill(isSelected ? AgPalette.indigo.opacity(0.16) : AgPalette.card)
                                         )
                                 } else {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
