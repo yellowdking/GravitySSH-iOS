@@ -12,7 +12,7 @@ import (
 	"github.com/yellowdking/GravitySSH/core/updater"
 )
 
-const testVersion = "2.3.0"
+const testVersion = "2.4.0"
 
 func call[T any](t *testing.T, method, payload string) T {
 	t.Helper()
@@ -126,8 +126,8 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	if !json.Valid([]byte(upd)) {
 		t.Fatalf("checkUpdates invalid json: %s", upd)
 	}
-	if !updater.IsNewerVersion(testVersion, "2.3.1") || updater.IsNewerVersion(testVersion, "2.3.0") {
-		t.Fatal("version comparison for 2.3.0 broken")
+	if !updater.IsNewerVersion(testVersion, "2.4.1") || updater.IsNewerVersion(testVersion, "2.4.0") {
+		t.Fatal("version comparison for 2.4.0 broken")
 	}
 
 	// v2.3.0 RPC smoke checks: App Proxy settings, testAppProxy, setipGetCacheStatus, setipSaveCombo, setipSaveServerConfig
@@ -149,5 +149,29 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	}
 	if !call[bool](t, "setipDeleteCombo", `{"id":"`+savedCombo.ID+`"}`) {
 		t.Fatal("setipDeleteCombo returned false")
+	}
+
+	// v2.4.0 RPC smoke checks: 4 built-in themes persistence & unknown theme fallback to "dark"
+	initSettings := call[models.AppSettings](t, "getSettings", `{}`)
+	if initSettings.Theme != models.ThemeDark {
+		t.Fatalf("expected default theme %q, got %q", models.ThemeDark, initSettings.Theme)
+	}
+	for _, th := range []string{models.ThemeDark, models.ThemeMinimalLight, models.ThemeAppleGlass, models.ThemeCeladonJade} {
+		initSettings.Theme = th
+		b, _ := json.Marshal(initSettings)
+		savedCfg := call[models.AppSettings](t, "saveSettings", string(b))
+		if savedCfg.Theme != th {
+			t.Fatalf("expected saved theme %q, got %q", th, savedCfg.Theme)
+		}
+		gotCfg := call[models.AppSettings](t, "getSettings", `{}`)
+		if gotCfg.Theme != th {
+			t.Fatalf("expected fetched theme %q, got %q", th, gotCfg.Theme)
+		}
+	}
+	initSettings.Theme = "unknown_skin"
+	b, _ := json.Marshal(initSettings)
+	fallbackCfg := call[models.AppSettings](t, "saveSettings", string(b))
+	if fallbackCfg.Theme != models.ThemeDark {
+		t.Fatalf("expected fallback theme %q, got %q", models.ThemeDark, fallbackCfg.Theme)
 	}
 }
