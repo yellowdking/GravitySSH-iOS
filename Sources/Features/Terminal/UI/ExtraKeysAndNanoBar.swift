@@ -41,21 +41,38 @@ struct ExtraKeysBarView: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                         .frame(height: 34)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(AgPalette.cardElevated)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(AgPalette.border, lineWidth: 1)
-                        )
+                        .background {
+                            if AgPalette.currentSkin.isGlass {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(.ultraThinMaterial)
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.36)))
+                            } else {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(AgPalette.cardElevated)
+                            }
+                        }
+                        .overlay {
+                            if AgPalette.currentSkin.isGlass {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(AgLiquidGlassStyle.controlMeniscusRim, lineWidth: 1)
+                            } else {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(AgPalette.border, lineWidth: 1)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(AgPalette.surface)
+        .background {
+            if AgPalette.currentSkin.isGlass {
+                Rectangle().fill(.ultraThinMaterial).overlay(Color.white.opacity(0.28))
+            } else {
+                AgPalette.surface
+            }
+        }
     }
 }
 
