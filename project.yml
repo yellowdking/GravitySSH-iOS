@@ -12,8 +12,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "2.5.0"
-    CURRENT_PROJECT_VERSION: "20500"
+    MARKETING_VERSION: "2.5.1"
+    CURRENT_PROJECT_VERSION: "20501"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 
 targets:
@@ -31,8 +31,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yellowdking.gravityssh
-        MARKETING_VERSION: "2.5.0"
-        CURRENT_PROJECT_VERSION: "20500"
+        MARKETING_VERSION: "2.5.1"
+        CURRENT_PROJECT_VERSION: "20501"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         GENERATE_INFOPLIST_FILE: YES
@@ -69,8 +69,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yellowdking.gravityssh.tests
-        MARKETING_VERSION: "2.5.0"
-        CURRENT_PROJECT_VERSION: "20500"
+        MARKETING_VERSION: "2.5.1"
+        CURRENT_PROJECT_VERSION: "20501"
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/GravitySSH.app/GravitySSH"
         BUNDLE_LOADER: "$(TEST_HOST)"
