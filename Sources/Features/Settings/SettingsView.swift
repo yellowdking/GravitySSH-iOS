@@ -83,7 +83,7 @@ struct SettingsView: View {
 
     private var displayVersion: String {
         let trimmed = settingsStore.appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "v2.5.0" }
+        if trimmed.isEmpty { return "v2.5.1" }
         return trimmed.lowercased().hasPrefix("v") ? trimmed : "v\(trimmed)"
     }
 
@@ -206,14 +206,28 @@ struct SettingsView: View {
                             }
                             .padding(.horizontal, 11)
                             .frame(height: 44)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(isSelected ? AgPalette.indigo.opacity(skin.isLight ? 0.10 : 0.18) : AgPalette.cardElevated)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(isSelected ? AgPalette.indigo : AgPalette.border, lineWidth: isSelected ? 1.4 : 1)
-                            )
+                            .background {
+                                if AgPalette.currentSkin.isGlass {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(.ultraThinMaterial)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .fill(isSelected ? AgPalette.indigo.opacity(0.14) : Color.white.opacity(0.32))
+                                        )
+                                } else {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isSelected ? AgPalette.indigo.opacity(skin.isLight ? 0.10 : 0.18) : AgPalette.cardElevated)
+                                }
+                            }
+                            .overlay {
+                                if AgPalette.currentSkin.isGlass && !isSelected {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(AgLiquidGlassStyle.controlMeniscusRim, lineWidth: 1.1)
+                                } else {
+                                    RoundedRectangle(cornerRadius: AgPalette.currentSkin.isGlass ? 12 : 10, style: .continuous)
+                                        .strokeBorder(isSelected ? AgPalette.indigo : AgPalette.border, lineWidth: isSelected ? 1.4 : 1)
+                                }
+                            }
                         }
                         .buttonStyle(.plain)
                     }
