@@ -33,8 +33,8 @@ final class SettingsStore: ObservableObject {
     private let kTouchInertia = "gssh.touchInertiaEnabled"
     private let kCachedSkin = "gssh.cachedSkin"
     private var suppressSettingsCallback = false
-    static let fallbackVersion = "2.4.0"
-    static let buildNumber = 20400
+    static let fallbackVersion = "2.5.0"
+    static let buildNumber = 20500
 
     init(core: GravityCoreBridge = .shared, lock: LockStore, toast: ToastCenter, defaults: UserDefaults = .standard) {
         self.core = core
