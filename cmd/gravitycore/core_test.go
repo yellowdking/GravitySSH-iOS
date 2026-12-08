@@ -12,7 +12,7 @@ import (
 	"github.com/yellowdking/GravitySSH/core/updater"
 )
 
-const testVersion = "2.4.0"
+const testVersion = "2.5.0"
 
 func call[T any](t *testing.T, method, payload string) T {
 	t.Helper()
@@ -126,8 +126,8 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	if !json.Valid([]byte(upd)) {
 		t.Fatalf("checkUpdates invalid json: %s", upd)
 	}
-	if !updater.IsNewerVersion(testVersion, "2.4.1") || updater.IsNewerVersion(testVersion, "2.4.0") {
-		t.Fatal("version comparison for 2.4.0 broken")
+	if !updater.IsNewerVersion(testVersion, "2.5.1") || updater.IsNewerVersion(testVersion, "2.5.0") {
+		t.Fatal("version comparison for 2.5.0 broken")
 	}
 
 	// v2.3.0 RPC smoke checks: App Proxy settings, testAppProxy, setipGetCacheStatus, setipSaveCombo, setipSaveServerConfig
@@ -173,5 +173,19 @@ func TestIOSGlobalEngineIntegration(t *testing.T) {
 	fallbackCfg := call[models.AppSettings](t, "saveSettings", string(b))
 	if fallbackCfg.Theme != models.ThemeDark {
 		t.Fatalf("expected fallback theme %q, got %q", models.ThemeDark, fallbackCfg.Theme)
+	}
+
+	// v2.5.0 RPC smoke checks: sessionProxyGetStatus, sessionProxySetEnabled(false), setip v2.5.0 scriptVersion fields
+	proxySt := call[models.RemoteProxyStatus](t, "sessionProxyGetStatus", `{"sessionId":"sess-ios-1"}`)
+	if proxySt.Enabled || proxySt.SessionID != "sess-ios-1" {
+		t.Fatalf("unexpected initial sessionProxyGetStatus: %+v", proxySt)
+	}
+	proxyOff := call[models.RemoteProxyStatus](t, "sessionProxySetEnabled", `{"sessionId":"sess-ios-1","enabled":false,"injectEnv":true}`)
+	if proxyOff.Enabled {
+		t.Fatalf("expected disabled RemoteProxyStatus, got %+v", proxyOff)
+	}
+	savedSetipV250 := call[models.SetipServerConfig](t, "setipSaveServerConfig", `{"serverId":"`+srv.ID+`","mode":"local","rules":[{"ports":"443","regions":"china","enabled":true}],"lastPushedScriptVersion":"2.1.0"}`)
+	if savedSetipV250.LastPushedScriptVersion != "2.1.0" {
+		t.Fatalf("expected LastPushedScriptVersion 2.1.0, got %+v", savedSetipV250)
 	}
 }
