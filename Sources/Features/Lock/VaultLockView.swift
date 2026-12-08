@@ -35,13 +35,28 @@ struct VaultLockView: View {
                 AgCard(borderColor: AgPalette.borderStrong, padding: 20) {
                     VStack(spacing: 16) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(AgPalette.cardElevated)
-                                .frame(width: 56, height: 56)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .strokeBorder(AgPalette.borderStrong, lineWidth: 1)
-                                )
+                            if AgPalette.currentSkin.isGlass {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(.ultraThinMaterial)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(AgLiquidGlassStyle.cardSheen)
+                                    )
+                                    .frame(width: 56, height: 56)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .strokeBorder(AgLiquidGlassStyle.cardMeniscusRim, lineWidth: 1.2)
+                                    )
+                                    .shadow(color: Color(red: 0, green: 0.48, blue: 1.0).opacity(0.16), radius: 8, x: 0, y: 3)
+                            } else {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(AgPalette.cardElevated)
+                                    .frame(width: 56, height: 56)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .strokeBorder(AgPalette.borderStrong, lineWidth: 1)
+                                    )
+                            }
                             Image(systemName: "lock.fill")
                                 .font(.system(size: 24, weight: .semibold))
                                 .foregroundColor(AgPalette.indigo)
