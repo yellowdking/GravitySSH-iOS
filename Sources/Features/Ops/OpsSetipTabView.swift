@@ -72,10 +72,32 @@ struct OpsSetipTabView: View {
     private var modeAndCacheCard: some View {
         AgCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                HStack(spacing: 6) {
                     Text("运行模式")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(AgPalette.textPrimary)
+                    if let insp = inspected {
+                        let cleanVer = insp.version
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                        if !cleanVer.isEmpty {
+                            AgBadge(text: "v\(cleanVer)", color: AgPalette.cyan)
+                        }
+                        if insp.needsScriptUpgrade == true {
+                            let localVer = (insp.localScriptVersion ?? ops.setipCacheStatus.scriptVersion ?? "")
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                            AgBadge(
+                                text: localVer.isEmpty ? "可更新" : "可更新 v\(localVer)",
+                                color: AgPalette.amber
+                            )
+                        }
+                    } else if let cacheVer = ops.setipCacheStatus.scriptVersion?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "vV")),
+                        !cacheVer.isEmpty {
+                        AgBadge(text: "v\(cacheVer)", color: AgPalette.textMuted)
+                    }
                     Spacer()
                     if let insp = inspected, insp.installed {
                         let isPaused = insp.paused
@@ -144,7 +166,7 @@ struct OpsSetipTabView: View {
                         }
 
                         AgSecondaryButton(
-                            title: "推送列表",
+                            title: "更新并推送",
                             tint: AgPalette.indigoLight,
                             isLoading: ops.pushingSetipSessions.contains(session.sessionId)
                         ) {
@@ -458,6 +480,7 @@ struct OpsSetipTabView: View {
             npmGroups: npmGroups,
             npmCfRealIp: npmCfRealIp,
             lastPushedListAt: existing?.lastPushedListAt ?? "",
+            lastPushedScriptVersion: existing?.lastPushedScriptVersion,
             lastAppliedAt: existing?.lastAppliedAt ?? ""
         )
     }
