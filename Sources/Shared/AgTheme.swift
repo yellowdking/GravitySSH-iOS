@@ -34,9 +34,9 @@ enum AgSkin: String, CaseIterable, Codable, Sendable {
     var swatchColors: (bg: Color, primary: Color, accent: Color) {
         if self == .appleGlass {
             return (
-                AgPalette.rgbSwatchColor(0xE8F3FF),
-                AgPalette.rgbSwatchColor(0xFFFFFF),
-                AgPalette.rgbSwatchColor(0x007AFF)
+                AgPalette.rgbSwatchColor(0xA4AFBE),
+                AgPalette.rgbSwatchColor(0xCFD7E3),
+                AgPalette.rgbSwatchColor(0x0B63CE)
             )
         }
         let p = AgPalette.tokens(for: self)
@@ -184,74 +184,74 @@ enum AgPalette {
     )
 
     private static let minimalLightTokens = AgSkinTokens(
-        bg: rgbColor(0xF5F6F8),
-        surface: rgbColor(0xECEEF2),
-        card: rgbColor(0xFFFFFF),
-        cardElevated: rgbColor(0xF8FAFC),
-        border: rgbColor(0x0F172A, alpha: 0.10),
-        borderStrong: rgbColor(0x0F172A, alpha: 0.18),
+        bg: rgbColor(0xCDD2DA),
+        surface: rgbColor(0xC2C8D2),
+        card: rgbColor(0xD9DEE6),
+        cardElevated: rgbColor(0xE1E5EC),
+        border: rgbColor(0x0F172A, alpha: 0.14),
+        borderStrong: rgbColor(0x0F172A, alpha: 0.22),
         cyan: rgbColor(0x0284C7),
-        indigo: rgbColor(0x18181B),
+        indigo: rgbColor(0x1E242D),
         green: rgbColor(0x16A34A),
         amber: rgbColor(0xD97706),
         red: rgbColor(0xDC2626),
         violet: rgbColor(0x7C3AED),
         indigoLight: rgbColor(0x334155),
-        textPrimary: rgbColor(0x111827),
-        textSecondary: rgbColor(0x4B5563),
-        textMuted: rgbColor(0x9CA3AF),
-        uiBg: uiRGB(0xF5F6F8),
-        uiSurface: uiRGB(0xECEEF2),
-        uiCard: uiRGB(0xFFFFFF),
-        uiCardElevated: uiRGB(0xF8FAFC),
+        textPrimary: rgbColor(0x141B24),
+        textSecondary: rgbColor(0x434E5E),
+        textMuted: rgbColor(0x6C7789),
+        uiBg: uiRGB(0xCDD2DA),
+        uiSurface: uiRGB(0xC2C8D2),
+        uiCard: uiRGB(0xD9DEE6),
+        uiCardElevated: uiRGB(0xE1E5EC),
         uiCyan: uiRGB(0x0284C7),
-        uiIndigo: uiRGB(0x18181B),
+        uiIndigo: uiRGB(0x1E242D),
         uiIndigoLight: uiRGB(0x334155),
         uiAmber: uiRGB(0xD97706),
-        uiTextPrimary: uiRGB(0x111827),
-        uiTextSecondary: uiRGB(0x4B5563),
-        uiTextMuted: uiRGB(0x9CA3AF),
-        uiBarShadow: uiRGB(0x0F172A, alpha: 0.10)
+        uiTextPrimary: uiRGB(0x141B24),
+        uiTextSecondary: uiRGB(0x434E5E),
+        uiTextMuted: uiRGB(0x6C7789),
+        uiBarShadow: uiRGB(0x0F172A, alpha: 0.14)
     )
 
     private static let appleGlassTokens = AgSkinTokens(
-        bg: rgbColor(0xE6F1FC),
-        surface: Color.white.opacity(0.56),
-        card: Color.white.opacity(0.48),
-        cardElevated: Color.white.opacity(0.66),
-        border: Color.white.opacity(0.84),
-        borderStrong: rgbColor(0x8CC2F8, alpha: 0.62),
-        cyan: rgbColor(0x0071A4),
-        indigo: rgbColor(0x007AFF),
-        green: rgbColor(0x00823B),
-        amber: rgbColor(0xB25E00),
-        red: rgbColor(0xD70015),
-        violet: rgbColor(0x5856D6),
-        indigoLight: rgbColor(0x32ADE6),
-        textPrimary: rgbColor(0x0B192E),
-        textSecondary: rgbColor(0x3B5172),
-        textMuted: rgbColor(0x6E84A6),
-        uiBg: uiRGB(0xE6F1FC),
-        uiSurface: UIColor.white.withAlphaComponent(0.56),
-        uiCard: UIColor.white.withAlphaComponent(0.48),
-        uiCardElevated: UIColor.white.withAlphaComponent(0.66),
-        uiCyan: uiRGB(0x0071A4),
-        uiIndigo: uiRGB(0x007AFF),
-        uiIndigoLight: uiRGB(0x32ADE6),
-        uiAmber: uiRGB(0xB25E00),
-        uiTextPrimary: uiRGB(0x0B192E),
-        uiTextSecondary: uiRGB(0x3B5172),
-        uiTextMuted: uiRGB(0x6E84A6),
-        uiBarShadow: UIColor.white.withAlphaComponent(0.75)
+        bg: rgbColor(0xA4AFBE),
+        surface: rgbColor(0xC8D2DF, alpha: 0.48),
+        card: rgbColor(0xD2DBE6, alpha: 0.44),
+        cardElevated: rgbColor(0xDCE3ED, alpha: 0.54),
+        border: Color.white.opacity(0.55),
+        borderStrong: rgbColor(0x0F172A, alpha: 0.18),
+        cyan: rgbColor(0x0E6994),
+        indigo: rgbColor(0x0B63CE),
+        green: rgbColor(0x067638),
+        amber: rgbColor(0x9E5400),
+        red: rgbColor(0xC4162A),
+        violet: rgbColor(0x4F46E5),
+        indigoLight: rgbColor(0x2578DB),
+        textPrimary: rgbColor(0x101A29),
+        textSecondary: rgbColor(0x37465C),
+        textMuted: rgbColor(0x5C6C82),
+        uiBg: uiRGB(0xA4AFBE),
+        uiSurface: uiRGB(0xC8D2DF, alpha: 0.48),
+        uiCard: uiRGB(0xD2DBE6, alpha: 0.44),
+        uiCardElevated: uiRGB(0xDCE3ED, alpha: 0.54),
+        uiCyan: uiRGB(0x0E6994),
+        uiIndigo: uiRGB(0x0B63CE),
+        uiIndigoLight: uiRGB(0x2578DB),
+        uiAmber: uiRGB(0x9E5400),
+        uiTextPrimary: uiRGB(0x101A29),
+        uiTextSecondary: uiRGB(0x37465C),
+        uiTextMuted: uiRGB(0x5C6C82),
+        uiBarShadow: uiRGB(0x0F172A, alpha: 0.16)
     )
 
     private static let celadonJadeTokens = AgSkinTokens(
-        bg: rgbColor(0xEDF5F1),
-        surface: rgbColor(0xE2EFEA),
-        card: rgbColor(0xFAFDFB),
-        cardElevated: rgbColor(0xF0F8F4),
-        border: rgbColor(0xBBD7CC),
-        borderStrong: rgbColor(0x99C4B5),
+        bg: rgbColor(0xC3D1CB),
+        surface: rgbColor(0xB7C7C0),
+        card: rgbColor(0xCFDCD6),
+        cardElevated: rgbColor(0xD7E3DE),
+        border: rgbColor(0x9DB3AA),
+        borderStrong: rgbColor(0x839D93),
         cyan: rgbColor(0x1E40AF),
         indigo: rgbColor(0x0D9488),
         green: rgbColor(0x059669),
@@ -259,21 +259,21 @@ enum AgPalette {
         red: rgbColor(0xC81E1E),
         violet: rgbColor(0x0284C7),
         indigoLight: rgbColor(0x059669),
-        textPrimary: rgbColor(0x0F2922),
-        textSecondary: rgbColor(0x3B5E54),
-        textMuted: rgbColor(0x6E9287),
-        uiBg: uiRGB(0xEDF5F1),
-        uiSurface: uiRGB(0xE2EFEA),
-        uiCard: uiRGB(0xFAFDFB),
-        uiCardElevated: uiRGB(0xF0F8F4),
+        textPrimary: rgbColor(0x10241E),
+        textSecondary: rgbColor(0x355249),
+        textMuted: rgbColor(0x5D7C72),
+        uiBg: uiRGB(0xC3D1CB),
+        uiSurface: uiRGB(0xB7C7C0),
+        uiCard: uiRGB(0xCFDCD6),
+        uiCardElevated: uiRGB(0xD7E3DE),
         uiCyan: uiRGB(0x1E40AF),
         uiIndigo: uiRGB(0x0D9488),
         uiIndigoLight: uiRGB(0x059669),
         uiAmber: uiRGB(0xD97706),
-        uiTextPrimary: uiRGB(0x0F2922),
-        uiTextSecondary: uiRGB(0x3B5E54),
-        uiTextMuted: uiRGB(0x6E9287),
-        uiBarShadow: uiRGB(0x99C4B5, alpha: 0.55)
+        uiTextPrimary: uiRGB(0x10241E),
+        uiTextSecondary: uiRGB(0x355249),
+        uiTextMuted: uiRGB(0x5D7C72),
+        uiBarShadow: uiRGB(0x839D93, alpha: 0.55)
     )
 
     static func tokens(for skin: AgSkin) -> AgSkinTokens {
@@ -348,7 +348,7 @@ enum AgPalette {
         if skin.isGlass {
             navAppearance.configureWithDefaultBackground()
             navAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialLight)
-            navAppearance.backgroundColor = UIColor.white.withAlphaComponent(0.34)
+            navAppearance.backgroundColor = uiRGB(0xB8C3D1, alpha: 0.42)
         } else {
             navAppearance.configureWithOpaqueBackground()
             navAppearance.backgroundColor = tok.uiSurface
@@ -361,7 +361,7 @@ enum AgPalette {
         if skin.isGlass {
             tabAppearance.configureWithDefaultBackground()
             tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialLight)
-            tabAppearance.backgroundColor = UIColor.white.withAlphaComponent(0.34)
+            tabAppearance.backgroundColor = uiRGB(0xB8C3D1, alpha: 0.42)
         } else {
             tabAppearance.configureWithOpaqueBackground()
             tabAppearance.backgroundColor = tok.uiSurface
@@ -470,10 +470,10 @@ struct AgWorkspaceBackgroundView: View {
             if skin.isGlass {
                 LinearGradient(
                     colors: [
-                        Color(red: 0xDC / 255.0, green: 0xEE / 255.0, blue: 0xFF / 255.0),
-                        Color(red: 0xEE / 255.0, green: 0xF4 / 255.0, blue: 0xFF / 255.0),
-                        Color(red: 0xE0 / 255.0, green: 0xF6 / 255.0, blue: 0xFA / 255.0),
-                        Color(red: 0xF0 / 255.0, green: 0xEA / 255.0, blue: 0xFF / 255.0)
+                        Color(red: 0x9D / 255.0, green: 0xA8 / 255.0, blue: 0xB8 / 255.0),
+                        Color(red: 0xAE / 255.0, green: 0xB8 / 255.0, blue: 0xC6 / 255.0),
+                        Color(red: 0xA2 / 255.0, green: 0xB0 / 255.0, blue: 0xBE / 255.0),
+                        Color(red: 0xA7 / 255.0, green: 0xAF / 255.0, blue: 0xBE / 255.0)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
@@ -481,7 +481,7 @@ struct AgWorkspaceBackgroundView: View {
 
                 RadialGradient(
                     colors: [
-                        Color(red: 0x00 / 255.0, green: 0x7A / 255.0, blue: 0xFF / 255.0).opacity(0.22),
+                        Color(red: 0x24 / 255.0, green: 0x56 / 255.0, blue: 0x96 / 255.0).opacity(0.22),
                         Color.clear
                     ],
                     center: .topLeading,
@@ -491,7 +491,7 @@ struct AgWorkspaceBackgroundView: View {
 
                 RadialGradient(
                     colors: [
-                        Color(red: 0x32 / 255.0, green: 0xAD / 255.0, blue: 0xE6 / 255.0).opacity(0.24),
+                        Color(red: 0x34 / 255.0, green: 0x76 / 255.0, blue: 0x94 / 255.0).opacity(0.18),
                         Color.clear
                     ],
                     center: .topTrailing,
@@ -501,7 +501,7 @@ struct AgWorkspaceBackgroundView: View {
 
                 RadialGradient(
                     colors: [
-                        Color(red: 0x7D / 255.0, green: 0x7A / 255.0, blue: 0xFF / 255.0).opacity(0.18),
+                        Color(red: 0x4C / 255.0, green: 0x54 / 255.0, blue: 0x8A / 255.0).opacity(0.17),
                         Color.clear
                     ],
                     center: .bottomTrailing,
@@ -511,22 +511,12 @@ struct AgWorkspaceBackgroundView: View {
 
                 RadialGradient(
                     colors: [
-                        Color(red: 0x2D / 255.0, green: 0xD4 / 255.0, blue: 0xBF / 255.0).opacity(0.15),
+                        Color(red: 0x38 / 255.0, green: 0x76 / 255.0, blue: 0x70 / 255.0).opacity(0.14),
                         Color.clear
                     ],
                     center: .bottomLeading,
                     startRadius: 16,
                     endRadius: 360
-                )
-
-                RadialGradient(
-                    colors: [
-                        Color.white.opacity(0.55),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.50, y: 0.16),
-                    startRadius: 8,
-                    endRadius: 300
                 )
             }
         }
