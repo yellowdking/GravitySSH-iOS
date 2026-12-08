@@ -285,6 +285,12 @@ private struct ActiveTerminalSessionContainer: View {
             Divider().overlay(AgPalette.border)
 
             ZStack(alignment: .topLeading) {
+                if settingsStore.activeSkin.isGlass {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .allowsHitTesting(false)
+                }
+
                 TerminalRenderRepresentable(
                     controller: ctrl,
                     fontSize: liveFontSize,
