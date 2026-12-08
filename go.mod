@@ -2,7 +2,7 @@ module github.com/yellowdking/GravitySSH-iOS
 
 go 1.26.0
 
-require github.com/yellowdking/GravitySSH/core v0.0.0-20261208081254-348b138d3c1c
+require github.com/yellowdking/GravitySSH/core v0.0.0-20261208120915-0231a189bbe6
 
 require (
 	github.com/google/uuid v1.6.0 // indirect
