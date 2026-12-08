@@ -129,7 +129,7 @@ enum TerminalColors {
         switch skin {
         case .dark: return 0xFFE6EAF5
         case .minimalLight: return 0xFF1E293B
-        case .appleGlass: return 0xFFF0F6FF
+        case .appleGlass: return 0xFF0C1B33
         case .celadonJade: return 0xFF102A23
         }
     }
@@ -138,7 +138,7 @@ enum TerminalColors {
         switch skin {
         case .dark: return 0xFF0B0D12
         case .minimalLight: return 0xFFFAFAFC
-        case .appleGlass: return 0xFF0D1526
+        case .appleGlass: return 0xFFEDF6FF
         case .celadonJade: return 0xFFF2F8F5
         }
     }
@@ -147,7 +147,7 @@ enum TerminalColors {
         switch skin {
         case .dark: return 0xFF818CF8
         case .minimalLight: return 0xFF334155
-        case .appleGlass: return 0xFF0A84FF
+        case .appleGlass: return 0xFF007AFF
         case .celadonJade: return 0xFF0D9488
         }
     }
@@ -156,7 +156,7 @@ enum TerminalColors {
         switch skin {
         case .dark: return 0xFF38BDF8
         case .minimalLight: return 0xFF0284C7
-        case .appleGlass: return 0xFF0A84FF
+        case .appleGlass: return 0xFF007AFF
         case .celadonJade: return 0xFF0D9488
         }
     }
@@ -205,22 +205,22 @@ enum TerminalColors {
     ]
 
     private static let appleGlassAnsi16: [UInt32] = [
-        0xFF142038, // 0 black
-        0xFFFF453A, // 1 red (SF Red)
-        0xFF30D158, // 2 green (SF Green)
-        0xFFFFD60A, // 3 yellow (SF Yellow)
-        0xFF0A84FF, // 4 blue (SF Blue)
-        0xFFBF5AF2, // 5 magenta (SF Purple)
-        0xFF64D2FF, // 6 cyan (SF Cyan)
-        0xFFF0F6FF, // 7 white
-        0xFF7D93BA, // 8 bright black
-        0xFFFF6961, // 9 bright red
-        0xFF5EE87E, // 10 bright green
-        0xFFFFE66D, // 11 bright yellow
-        0xFF5AC8FA, // 12 bright blue
-        0xFFDA8FFF, // 13 bright magenta
-        0xFF8BE0FF, // 14 bright cyan
-        0xFFFFFFFF  // 15 bright white
+        0xFF0C1B33, // 0 black (deep sapphire ink)
+        0xFFD70015, // 1 red (Apple HIG Red)
+        0xFF007D35, // 2 green (Apple HIG Green)
+        0xFFA05A00, // 3 yellow (Apple HIG Amber)
+        0xFF0062CC, // 4 blue (Apple HIG Deep Blue)
+        0xFF8929AD, // 5 magenta (Apple HIG Purple)
+        0xFF0071A4, // 6 cyan (Apple HIG Sapphire Cyan)
+        0xFF3A5070, // 7 white (crystal slate)
+        0xFF5C7394, // 8 bright black
+        0xFFC9192B, // 9 bright red
+        0xFF00692C, // 10 bright green
+        0xFF8A4D00, // 11 bright yellow
+        0xFF007AFF, // 12 bright blue (Apple Blue)
+        0xFF9F3EC2, // 13 bright magenta
+        0xFF0082BD, // 14 bright cyan
+        0xFF071224  // 15 bright white (dense midnight sapphire ink)
     ]
 
     private static let celadonJadeAnsi16: [UInt32] = [
@@ -256,15 +256,35 @@ enum TerminalColors {
         if idx < 16 {
             return ansi16Palette(for: skin)[idx]
         }
+        let rawColor: UInt32
         if idx < 232 {
             let c = idx - 16
             let r = cubeValue(c / 36)
             let g = cubeValue((c / 6) % 6)
             let b = cubeValue(c % 6)
-            return rgb(r, g, b)
+            rawColor = rgb(r, g, b)
+        } else {
+            let gray = 8 + (idx - 232) * 10
+            rawColor = rgb(gray, gray, gray)
         }
-        let gray = 8 + (idx - 232) * 10
-        return rgb(gray, gray, gray)
+        if skin.isLight {
+            return adaptAnsi256ForDaylight(rawColor)
+        }
+        return rawColor
+    }
+
+    private static func adaptAnsi256ForDaylight(_ argb: UInt32) -> UInt32 {
+        let r = Double((argb >> 16) & 0xFF) / 255.0
+        let g = Double((argb >> 8) & 0xFF) / 255.0
+        let b = Double(argb & 0xFF) / 255.0
+        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        guard luma > 0.58 else { return argb }
+        let targetLuma = max(0.24, 0.58 - (luma - 0.58) * 0.72)
+        let scale = targetLuma / max(0.001, luma)
+        let nr = Int((r * scale * 255.0).rounded())
+        let ng = Int((g * scale * 255.0).rounded())
+        let nb = Int((b * scale * 255.0).rounded())
+        return rgb(nr, ng, nb)
     }
 
     static func resolveFG(_ raw: UInt32, skin: AgSkin = AgPalette.currentSkin) -> UInt32 {
