@@ -26,7 +26,7 @@ final class V240SkinsTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-v240-\(tag)",
-            appVersion: "2.5.3",
+            appVersion: "2.5.4",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator(defaults: defaults)
@@ -55,8 +55,8 @@ final class V240SkinsTests: XCTestCase {
     func testVersion240AndAgSkinCatalogMetadata() {
         defer { AgPalette.applySkin(.dark) }
 
-        XCTAssertEqual(SettingsStore.fallbackVersion, "2.5.3")
-        XCTAssertEqual(SettingsStore.buildNumber, 20503)
+        XCTAssertEqual(SettingsStore.fallbackVersion, "2.5.4")
+        XCTAssertEqual(SettingsStore.buildNumber, 20504)
 
         XCTAssertEqual(AgSkin.allCases, [.dark, .minimalLight, .appleGlass, .celadonJade])
         XCTAssertEqual(AgSkin.allCases.map(\.rawValue), ["dark", "minimal_light", "apple_glass", "celadon_jade"])
