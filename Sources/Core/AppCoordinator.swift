@@ -81,6 +81,9 @@ final class AppCoordinator: ObservableObject {
             } else if acChanged {
                 self.terminal.refreshActiveCompletionsImmediate()
             }
+            if let sid = self.terminal.activeSessionId, !sid.isEmpty {
+                Task { _ = try? await self.terminal.sessionProxyGetStatus(sessionId: sid) }
+            }
         }
         terminal.onSessionsChanged = { [weak self] activeIds in self?.ops.pruneClosedSessions(activeSessionIds: activeIds) }
         hosts.onServerDeleted = { [weak self] in
@@ -268,11 +271,42 @@ final class AppCoordinator: ObservableObject {
                 terminal.handleComposeUpdateProgress(prog)
                 ops.handleComposeUpdateProgress(prog)
             }
+        case "proxy:session-status":
+            if !lock.isLocked, let st = env.remoteProxy {
+                terminal.handleRemoteProxyStatus(st)
+            }
+        case "proxy:download-progress":
+            if !lock.isLocked, let prog = env.proxyDownload {
+                terminal.handleProxyDownloadProgress(prog)
+                ops.handleProxyDownloadProgress(prog)
+            }
         case "vault:locked":
             lock.applyLockedUICleanup()
         default:
             break
         }
+    }
+
+    // MARK: - v2.5.0 Session Proxy & Proxy Download RPC Wrappers
+
+    @discardableResult
+    func sessionProxyGetStatus(sessionId: String) async throws -> RemoteProxyStatus {
+        try await terminal.sessionProxyGetStatus(sessionId: sessionId)
+    }
+
+    @discardableResult
+    func sessionProxySetEnabled(sessionId: String, enabled: Bool, injectEnv: Bool = true) async throws -> RemoteProxyStatus {
+        try await terminal.sessionProxySetEnabled(sessionId: sessionId, enabled: enabled, injectEnv: injectEnv)
+    }
+
+    @discardableResult
+    func sessionProxySystemUpdate(sessionId: String, mode: String) async throws -> RemoteProxyStatus {
+        try await terminal.sessionProxySystemUpdate(sessionId: sessionId, mode: mode)
+    }
+
+    @discardableResult
+    func sessionProxyDownload(_ req: ProxyDownloadRequest) async throws -> ProxyDownloadResult {
+        try await terminal.sessionProxyDownload(req)
     }
 
     // MARK: - Scene lifecycle
