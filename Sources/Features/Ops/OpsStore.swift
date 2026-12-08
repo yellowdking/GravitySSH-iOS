@@ -66,6 +66,7 @@ final class OpsStore: ObservableObject {
     @Published var pushingSetipSessions: Set<String> = []
     @Published var applyingSetipSessions: Set<String> = []
     @Published var togglingSetipPauseSessions: Set<String> = []
+    @Published var proxyDownloadProgressBySession: [String: ProxyDownloadProgressEvent] = [:]
 
     nonisolated let core: GravityCoreBridge
     let lock: LockStore
@@ -100,18 +101,20 @@ final class OpsStore: ObservableObject {
         pushingSetipSessions.removeAll()
         applyingSetipSessions.removeAll()
         togglingSetipPauseSessions.removeAll()
+        proxyDownloadProgressBySession.removeAll()
     }
 
     func pruneClosedSessions(activeSessionIds: Set<String>) {
         snapshotsBySession = snapshotsBySession.filter { activeSessionIds.contains($0.key) }
-        loadingSessions = loadingSessions.filter { activeSessionIds.contains($0) }
+        loadingSessions = loadingSessions.filter { activeSessionIds.contains($0.key) }
         lastErrorBySession = lastErrorBySession.filter { activeSessionIds.contains($0.key) }
         proxyPullProgressBySession = proxyPullProgressBySession.filter { activeSessionIds.contains($0.key) }
         setipInspectBySession = setipInspectBySession.filter { activeSessionIds.contains($0.key) }
-        setipLoadingSessions = setipLoadingSessions.filter { activeSessionIds.contains($0) }
-        pushingSetipSessions = pushingSetipSessions.filter { activeSessionIds.contains($0) }
-        applyingSetipSessions = applyingSetipSessions.filter { activeSessionIds.contains($0) }
-        togglingSetipPauseSessions = togglingSetipPauseSessions.filter { activeSessionIds.contains($0) }
+        setipLoadingSessions = setipLoadingSessions.filter { activeSessionIds.contains($0.key) }
+        pushingSetipSessions = pushingSetipSessions.filter { activeSessionIds.contains($0.key) }
+        applyingSetipSessions = applyingSetipSessions.filter { activeSessionIds.contains($0.key) }
+        togglingSetipPauseSessions = togglingSetipPauseSessions.filter { activeSessionIds.contains($0.key) }
+        proxyDownloadProgressBySession = proxyDownloadProgressBySession.filter { activeSessionIds.contains($0.key) }
     }
 
     func handleComposeUpdateProgress(_ prog: ComposeUpdateProgressEvent) {
@@ -121,6 +124,16 @@ final class OpsStore: ObservableObject {
             proxyPullProgressBySession.removeValue(forKey: sid)
         } else {
             proxyPullProgressBySession[sid] = prog
+        }
+    }
+
+    func handleProxyDownloadProgress(_ prog: ProxyDownloadProgressEvent) {
+        let sid = prog.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else { return }
+        if prog.done {
+            proxyDownloadProgressBySession.removeValue(forKey: sid)
+        } else {
+            proxyDownloadProgressBySession[sid] = prog
         }
     }
 
@@ -303,6 +316,9 @@ final class OpsStore: ObservableObject {
         pushingSetipSessions.insert(sessionId)
         defer { pushingSetipSessions.remove(sessionId) }
         do {
+            if let refreshed: SetipListCacheStatus = try? await core.callEmpty("setipRefreshLists") {
+                setipCacheStatus = refreshed
+            }
             let updated: SetipServerConfig = try await core.call(
                 "setipPushLists",
                 SetipPushPayload(sessionId: sessionId, serverId: serverId)
@@ -310,7 +326,7 @@ final class OpsStore: ObservableObject {
             if !updated.serverId.isEmpty {
                 setipConfigByServer[updated.serverId] = updated
             }
-            toast.show("列表已推送")
+            toast.show("已更新并推送")
             await loadSetipState(sessionId: sessionId, serverId: serverId)
             return true
         } catch {
