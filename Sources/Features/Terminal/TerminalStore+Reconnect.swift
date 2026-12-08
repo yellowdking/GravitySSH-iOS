@@ -50,6 +50,11 @@ extension TerminalStore {
                 setipPromptsBySession.removeValue(forKey: sessionId)
                 dismissedSetipSessions.remove(sessionId)
                 pushingSetipSessions.remove(sessionId)
+                remoteProxyBySession.removeValue(forKey: sessionId)
+                togglingProxySessions.remove(sessionId)
+                systemUpdatingSessions.remove(sessionId)
+                proxyDownloadProgressBySession.removeValue(forKey: sessionId)
+                proxyDownloadingSessions.remove(sessionId)
                 dismissedComposeDirs = dismissedComposeDirs.filter { !$0.hasPrefix("\(sessionId)|") }
                 sessions.removeAll { $0.sessionId == sessionId }
             }
@@ -77,6 +82,7 @@ extension TerminalStore {
             }
             activeSessionId = newSid
             if settings.autoOpenSftp { pendingAutoOpenSftpSessionId = newSid }
+            Task { _ = try? await sessionProxyGetStatus(sessionId: newSid) }
             await settingsStore.refreshSSHCache()
             await hosts.refresh()
             toast.show("已重新连接")
