@@ -18,7 +18,7 @@ final class V221FeaturesTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-v221-\(tag)",
-            appVersion: "2.5.1",
+            appVersion: "2.5.2",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator()
@@ -29,12 +29,12 @@ final class V221FeaturesTests: XCTestCase {
     @MainActor
     func testVersionConsistency221AndBuild20201() {
         let app = AppCoordinator()
-        XCTAssertEqual(SettingsStore.fallbackVersion, "2.5.1")
-        XCTAssertEqual(SettingsStore.buildNumber, 20501)
-        XCTAssertEqual(app.settings.appVersion, "2.5.1")
+        XCTAssertEqual(SettingsStore.fallbackVersion, "2.5.2")
+        XCTAssertEqual(SettingsStore.buildNumber, 20502)
+        XCTAssertEqual(app.settings.appVersion, "2.5.2")
         let bundleBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
         if let bundleBuild, !bundleBuild.isEmpty {
-            XCTAssertEqual(bundleBuild, "20501")
+            XCTAssertEqual(bundleBuild, "20502")
         }
     }
 
@@ -199,7 +199,7 @@ final class V221FeaturesTests: XCTestCase {
         modified.terminalFontSize = 20
         modified.autoOpenSftp = true
         app.settings.settings = modified
-        app.settings.updateResult = UpdateCheckResult(currentVersion: "2.5.1", latestVersion: "2.5.2", hasUpdate: true)
+        app.settings.updateResult = UpdateCheckResult(currentVersion: "2.5.2", latestVersion: "2.5.3", hasUpdate: true)
         app.settings.reset()
         XCTAssertEqual(app.settings.settings, AppSettings())
         XCTAssertNil(app.settings.updateResult)
