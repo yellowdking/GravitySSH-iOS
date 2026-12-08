@@ -8,6 +8,7 @@ struct SessionTabsStripView: View {
     let onAddHost: () -> Void
 
     var body: some View {
+        let isGlass = AgPalette.currentSkin.isGlass
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(sessions) { session in
@@ -37,15 +38,29 @@ struct SessionTabsStripView: View {
                     .padding(.leading, 9)
                     .padding(.trailing, 4)
                     .frame(height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isSelected ? AgPalette.cardElevated : AgPalette.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(isSelected ? AgPalette.indigo : AgPalette.border, lineWidth: 1)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background {
+                        if isGlass {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(.ultraThinMaterial)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(isSelected ? Color.white.opacity(0.68) : Color.white.opacity(0.30))
+                                )
+                        } else {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? AgPalette.cardElevated : AgPalette.card)
+                        }
+                    }
+                    .overlay {
+                        if isGlass && !isSelected {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(AgLiquidGlassStyle.controlMeniscusRim, lineWidth: 1)
+                        } else {
+                            RoundedRectangle(cornerRadius: isGlass ? 9 : 8, style: .continuous)
+                                .strokeBorder(isSelected ? AgPalette.indigo : AgPalette.border, lineWidth: isSelected ? 1.2 : 1)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: isGlass ? 9 : 8, style: .continuous))
                     .onTapGesture {
                         AgHaptics.selectionTick()
                         onSelect(session.sessionId)
@@ -60,15 +75,36 @@ struct SessionTabsStripView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(AgPalette.textSecondary)
                         .frame(width: 30, height: 32)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(AgPalette.card))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AgPalette.border, lineWidth: 1))
+                        .background {
+                            if isGlass {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(.ultraThinMaterial)
+                                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.32)))
+                            } else {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(AgPalette.card)
+                            }
+                        }
+                        .overlay {
+                            if isGlass {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(AgLiquidGlassStyle.controlMeniscusRim, lineWidth: 1)
+                            } else {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AgPalette.border, lineWidth: 1)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
         }
-        .background(AgPalette.surface)
+        .background {
+            if isGlass {
+                Rectangle().fill(.ultraThinMaterial).overlay(Color.white.opacity(0.26))
+            } else {
+                AgPalette.surface
+            }
+        }
     }
 
     private func statusColor(for status: String) -> Color {
@@ -239,7 +275,13 @@ struct TerminalToolbarView: View {
                 )
             }
         }
-        .background(AgPalette.surface)
+        .background {
+            if AgPalette.currentSkin.isGlass {
+                Rectangle().fill(.ultraThinMaterial).overlay(Color.white.opacity(0.28))
+            } else {
+                AgPalette.surface
+            }
+        }
     }
 
     private func iconButton(_ systemName: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -285,14 +327,31 @@ struct TerminalToolbarView: View {
             }
             .padding(.horizontal, 9)
             .frame(height: 27)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(active ? activeColor.opacity(0.2) : AgPalette.cardElevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(active ? activeColor.opacity(0.7) : AgPalette.border, lineWidth: 1)
-            )
+            .background {
+                if AgPalette.currentSkin.isGlass && !active {
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule(style: .continuous).fill(Color.white.opacity(0.34)))
+                } else if AgPalette.currentSkin.isGlass && active {
+                    Capsule(style: .continuous)
+                        .fill(activeColor.opacity(0.18))
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(active ? activeColor.opacity(0.2) : AgPalette.cardElevated)
+                }
+            }
+            .overlay {
+                if AgPalette.currentSkin.isGlass && !active {
+                    Capsule(style: .continuous)
+                        .strokeBorder(AgLiquidGlassStyle.controlMeniscusRim, lineWidth: 1)
+                } else if AgPalette.currentSkin.isGlass && active {
+                    Capsule(style: .continuous)
+                        .strokeBorder(activeColor.opacity(0.68), lineWidth: 1)
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(active ? activeColor.opacity(0.7) : AgPalette.border, lineWidth: 1)
+                }
+            }
         }
         .buttonStyle(.plain)
     }
