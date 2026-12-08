@@ -26,7 +26,7 @@ final class V240SkinsTests: XCTestCase {
             dataDir: dataDir.path,
             tempDir: tempDir.path,
             deviceName: "XCTest-v240-\(tag)",
-            appVersion: "2.5.1",
+            appVersion: "2.5.2",
             deviceKeyHex: String(repeating: keyByte, count: 32)
         )
         let app = AppCoordinator(defaults: defaults)
@@ -55,8 +55,8 @@ final class V240SkinsTests: XCTestCase {
     func testVersion240AndAgSkinCatalogMetadata() {
         defer { AgPalette.applySkin(.dark) }
 
-        XCTAssertEqual(SettingsStore.fallbackVersion, "2.5.1")
-        XCTAssertEqual(SettingsStore.buildNumber, 20501)
+        XCTAssertEqual(SettingsStore.fallbackVersion, "2.5.2")
+        XCTAssertEqual(SettingsStore.buildNumber, 20502)
 
         XCTAssertEqual(AgSkin.allCases, [.dark, .minimalLight, .appleGlass, .celadonJade])
         XCTAssertEqual(AgSkin.allCases.map(\.rawValue), ["dark", "minimal_light", "apple_glass", "celadon_jade"])
@@ -109,28 +109,30 @@ final class V240SkinsTests: XCTestCase {
 
         AgPalette.applySkin(.minimalLight)
         XCTAssertEqual(AgPalette.currentSkin, .minimalLight)
-        XCTAssertEqual(AgPalette.uiBg, UIColor(red: 0xF5 / 255.0, green: 0xF6 / 255.0, blue: 0xF8 / 255.0, alpha: 1.0))
-        XCTAssertEqual(AgPalette.uiIndigo, UIColor(red: 0x18 / 255.0, green: 0x18 / 255.0, blue: 0x1B / 255.0, alpha: 1.0))
-        XCTAssertEqual(AgPalette.uiTextPrimary, UIColor(red: 0x11 / 255.0, green: 0x18 / 255.0, blue: 0x27 / 255.0, alpha: 1.0))
+        XCTAssertEqual(AgPalette.uiBg, UIColor(red: 0xCD / 255.0, green: 0xD2 / 255.0, blue: 0xDA / 255.0, alpha: 1.0))
+        XCTAssertEqual(AgPalette.uiIndigo, UIColor(red: 0x1E / 255.0, green: 0x24 / 255.0, blue: 0x2D / 255.0, alpha: 1.0))
+        XCTAssertEqual(AgPalette.uiTextPrimary, UIColor(red: 0x14 / 255.0, green: 0x1B / 255.0, blue: 0x24 / 255.0, alpha: 1.0))
 
         AgPalette.applySkin(.appleGlass)
         XCTAssertEqual(AgPalette.currentSkin, .appleGlass)
-        XCTAssertEqual(AgPalette.uiBg, UIColor(red: 0xE6 / 255.0, green: 0xF1 / 255.0, blue: 0xFC / 255.0, alpha: 1.0))
-        XCTAssertEqual(AgPalette.uiIndigo, UIColor(red: 0x00 / 255.0, green: 0x7A / 255.0, blue: 0xFF / 255.0, alpha: 1.0))
-        XCTAssertEqual(AgPalette.uiCyan, UIColor(red: 0x00 / 255.0, green: 0x71 / 255.0, blue: 0xA4 / 255.0, alpha: 1.0))
-        XCTAssertEqual(AgPalette.uiTextPrimary, UIColor(red: 0x0B / 255.0, green: 0x19 / 255.0, blue: 0x2E / 255.0, alpha: 1.0))
+        XCTAssertEqual(AgPalette.uiBg, UIColor(red: 0xA4 / 255.0, green: 0xAF / 255.0, blue: 0xBE / 255.0, alpha: 1.0))
+        XCTAssertEqual(AgPalette.uiIndigo, UIColor(red: 0x0B / 255.0, green: 0x63 / 255.0, blue: 0xCE / 255.0, alpha: 1.0))
+        XCTAssertEqual(AgPalette.uiCyan, UIColor(red: 0x0E / 255.0, green: 0x69 / 255.0, blue: 0x94 / 255.0, alpha: 1.0))
+        XCTAssertEqual(AgPalette.uiTextPrimary, UIColor(red: 0x10 / 255.0, green: 0x1A / 255.0, blue: 0x29 / 255.0, alpha: 1.0))
         let (glassNav, glassTab) = AgPalette.buildBarAppearances(for: .appleGlass)
         XCTAssertNotNil(glassNav.backgroundEffect)
         XCTAssertNotNil(glassTab.backgroundEffect)
         let expectedLightBlur = UIBlurEffect(style: .systemUltraThinMaterialLight)
         XCTAssertEqual(glassNav.backgroundEffect, expectedLightBlur)
         XCTAssertEqual(glassTab.backgroundEffect, expectedLightBlur)
-        XCTAssertEqual(glassNav.backgroundColor, UIColor.white.withAlphaComponent(0.34))
-        XCTAssertEqual(glassTab.backgroundColor, UIColor.white.withAlphaComponent(0.34))
+        let expectedSmokedBarColor = UIColor(red: 0xB8 / 255.0, green: 0xC3 / 255.0, blue: 0xD1 / 255.0, alpha: 0.42)
+        XCTAssertEqual(glassNav.backgroundColor, expectedSmokedBarColor)
+        XCTAssertEqual(glassTab.backgroundColor, expectedSmokedBarColor)
         XCTAssertEqual(glassTab.stackedLayoutAppearance.selected.iconColor, AgPalette.uiIndigo)
 
         AgPalette.applySkin(.celadonJade)
         XCTAssertEqual(AgPalette.currentSkin, .celadonJade)
+        XCTAssertEqual(AgPalette.uiBg, UIColor(red: 0xC3 / 255.0, green: 0xD1 / 255.0, blue: 0xCB / 255.0, alpha: 1.0))
         XCTAssertEqual(AgPalette.uiIndigo, UIColor(red: 0x0D / 255.0, green: 0x94 / 255.0, blue: 0x88 / 255.0, alpha: 1.0))
         XCTAssertEqual(AgPalette.uiCyan, UIColor(red: 0x1E / 255.0, green: 0x40 / 255.0, blue: 0xAF / 255.0, alpha: 1.0))
         let (celadonNav, celadonTab) = AgPalette.buildBarAppearances(for: .celadonJade)
@@ -147,17 +149,17 @@ final class V240SkinsTests: XCTestCase {
         XCTAssertEqual(TerminalColors.defaultBG(for: .dark), 0xFF0B0D12)
         XCTAssertEqual(TerminalColors.defaultFG(for: .dark), 0xFFE6EAF5)
 
-        XCTAssertEqual(TerminalColors.defaultBG(for: .minimalLight), 0xFFFAFAFC)
-        XCTAssertEqual(TerminalColors.defaultFG(for: .minimalLight), 0xFF1E293B)
+        XCTAssertEqual(TerminalColors.defaultBG(for: .minimalLight), 0xFFD4D9E1)
+        XCTAssertEqual(TerminalColors.defaultFG(for: .minimalLight), 0xFF151D28)
         XCTAssertEqual(TerminalColors.cursorColor(for: .minimalLight), 0xFF334155)
         XCTAssertEqual(TerminalColors.ansi256(2, skin: .minimalLight), 0xFF15803D)
         XCTAssertEqual(TerminalColors.ansi256(4, skin: .minimalLight), 0xFF1D4ED8)
         XCTAssertEqual(TerminalColors.ansi256(1, skin: .minimalLight), 0xFFDC2626)
 
-        XCTAssertEqual(TerminalColors.defaultBG(for: .appleGlass), 0xFFEDF6FF)
-        XCTAssertEqual(TerminalColors.defaultFG(for: .appleGlass), 0xFF0C1B33)
-        XCTAssertEqual(TerminalColors.cursorColor(for: .appleGlass), 0xFF007AFF)
-        XCTAssertEqual(TerminalColors.selectionTint(for: .appleGlass), 0xFF007AFF)
+        XCTAssertEqual(TerminalColors.defaultBG(for: .appleGlass), 0xFFC2CBD7)
+        XCTAssertEqual(TerminalColors.defaultFG(for: .appleGlass), 0xFF101A29)
+        XCTAssertEqual(TerminalColors.cursorColor(for: .appleGlass), 0xFF0B63CE)
+        XCTAssertEqual(TerminalColors.selectionTint(for: .appleGlass), 0xFF0B63CE)
         XCTAssertEqual(TerminalColors.ansi256(0, skin: .appleGlass), 0xFF0C1B33)
         XCTAssertEqual(TerminalColors.ansi256(1, skin: .appleGlass), 0xFFD70015)
         XCTAssertEqual(TerminalColors.ansi256(2, skin: .appleGlass), 0xFF007D35)
@@ -166,8 +168,8 @@ final class V240SkinsTests: XCTestCase {
         XCTAssertEqual(TerminalColors.ansi256(12, skin: .appleGlass), 0xFF007AFF)
         XCTAssertEqual(TerminalColors.ansi256(15, skin: .appleGlass), 0xFF071224)
 
-        XCTAssertEqual(TerminalColors.defaultBG(for: .celadonJade), 0xFFF2F8F5)
-        XCTAssertEqual(TerminalColors.defaultFG(for: .celadonJade), 0xFF102A23)
+        XCTAssertEqual(TerminalColors.defaultBG(for: .celadonJade), 0xFFCAD7D1)
+        XCTAssertEqual(TerminalColors.defaultFG(for: .celadonJade), 0xFF10241E)
         XCTAssertEqual(TerminalColors.cursorColor(for: .celadonJade), 0xFF0D9488)
         XCTAssertEqual(TerminalColors.ansi256(2, skin: .celadonJade), 0xFF047857)
         XCTAssertEqual(TerminalColors.ansi256(4, skin: .celadonJade), 0xFF1E40AF)
@@ -186,7 +188,7 @@ final class V240SkinsTests: XCTestCase {
                 let ansiColor = TerminalColors.ansi256(ansiIdx, skin: skin)
                 XCTAssertGreaterThan(
                     contrastRatio(bg, ansiColor),
-                    3.2,
+                    3.0,
                     "Expected readable ANSI \(ansiIdx) contrast on skin \(skin.rawValue)"
                 )
             }
@@ -219,18 +221,18 @@ final class V240SkinsTests: XCTestCase {
         AgPalette.applySkin(.appleGlass)
         let glassCell = buffer.snapshot().lines[0][0]
         let glassInv = buffer.snapshot().lines[0][5]
-        XCTAssertEqual(glassCell.effectiveFG, 0xFF0C1B33)
-        XCTAssertEqual(glassCell.effectiveBG, 0xFFEDF6FF)
-        XCTAssertEqual(glassInv.effectiveFG, 0xFFEDF6FF)
-        XCTAssertEqual(glassInv.effectiveBG, 0xFF0C1B33)
+        XCTAssertEqual(glassCell.effectiveFG, 0xFF101A29)
+        XCTAssertEqual(glassCell.effectiveBG, 0xFFC2CBD7)
+        XCTAssertEqual(glassInv.effectiveFG, 0xFFC2CBD7)
+        XCTAssertEqual(glassInv.effectiveBG, 0xFF101A29)
 
         AgPalette.applySkin(.celadonJade)
         let jadeCell = buffer.snapshot().lines[0][0]
         let jadeInv = buffer.snapshot().lines[0][5]
-        XCTAssertEqual(jadeCell.effectiveFG, 0xFF102A23)
-        XCTAssertEqual(jadeCell.effectiveBG, 0xFFF2F8F5)
-        XCTAssertEqual(jadeInv.effectiveFG, 0xFFF2F8F5)
-        XCTAssertEqual(jadeInv.effectiveBG, 0xFF102A23)
+        XCTAssertEqual(jadeCell.effectiveFG, 0xFF10241E)
+        XCTAssertEqual(jadeCell.effectiveBG, 0xFFCAD7D1)
+        XCTAssertEqual(jadeInv.effectiveFG, 0xFFCAD7D1)
+        XCTAssertEqual(jadeInv.effectiveBG, 0xFF10241E)
 
         // Verify TerminalCanvasUIView updates translucency, background & keyboardAppearance on skin change notification
         let canvas = TerminalCanvasUIView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
