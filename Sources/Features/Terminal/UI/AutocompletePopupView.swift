@@ -482,9 +482,23 @@ struct ComposeInlineProgressBarView: View {
 }
 
 struct SetipSyncPromptBarView: View {
+    var prompt: SetipSyncPromptEvent? = nil
     let isPushing: Bool
     let onPush: () -> Void
     let onDismiss: () -> Void
+
+    var statusText: String {
+        if prompt?.needsScriptUpgrade == true {
+            let cleanVer = (prompt?.localScriptVersion ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            if !cleanVer.isEmpty {
+                return "区域限制可更新 v\(cleanVer)"
+            }
+            return "区域限制可更新"
+        }
+        return "区域列表可更新"
+    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -492,7 +506,7 @@ struct SetipSyncPromptBarView: View {
                 .fill(AgPalette.amber)
                 .frame(width: 6, height: 6)
 
-            Text("区域列表可更新")
+            Text(statusText)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(AgPalette.textPrimary)
                 .lineLimit(1)
