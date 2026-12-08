@@ -80,7 +80,11 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
 
     private func applyActiveSkinAppearance() {
         let skin = AgPalette.currentSkin
-        backgroundColor = TerminalColors.uiColor(TerminalColors.defaultBG(for: skin))
+        let isGlass = skin.isGlass
+        isOpaque = !isGlass
+        backgroundColor = isGlass
+            ? TerminalColors.uiColor(TerminalColors.defaultBG(for: skin), alphaScale: 0.58)
+            : TerminalColors.uiColor(TerminalColors.defaultBG(for: skin))
         let targetKbAppearance: UIKeyboardAppearance = skin.isLight ? .light : .dark
         if keyboardAppearance != targetKbAppearance {
             keyboardAppearance = targetKbAppearance
@@ -155,7 +159,8 @@ final class TerminalCanvasUIView: TerminalKeyResponderView {
         let skin = AgPalette.currentSkin
         let defaultBG = TerminalColors.defaultBG(for: skin)
         let bgComp = TerminalColors.components(defaultBG)
-        ctx.setFillColor(red: bgComp.r, green: bgComp.g, blue: bgComp.b, alpha: bgComp.a)
+        ctx.clear(bounds)
+        ctx.setFillColor(red: bgComp.r, green: bgComp.g, blue: bgComp.b, alpha: skin.isGlass ? 0.58 : bgComp.a)
         ctx.fill(bounds)
         guard let ctrl = controller else { return }
 
