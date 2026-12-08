@@ -126,18 +126,31 @@ private struct FloatingToastBanner: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(AgPalette.cardElevated.opacity(0.96))
-            )
+            .background {
+                if AgPalette.currentSkin.isGlass {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.62))
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(AgPalette.cardElevated.opacity(0.96))
+                }
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: AgPalette.currentSkin.isGlass ? 14 : 12, style: .continuous)
                     .strokeBorder(
-                        toast.isError ? AgPalette.red.opacity(0.55) : AgPalette.cyan.opacity(0.45),
+                        toast.isError ? AgPalette.red.opacity(0.55) : (AgPalette.currentSkin.isGlass ? AgPalette.indigo.opacity(0.45) : AgPalette.cyan.opacity(0.45)),
                         lineWidth: 1
                     )
             )
-            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+            .shadow(
+                color: AgPalette.currentSkin.isGlass ? Color(red: 0.05, green: 0.23, blue: 0.48).opacity(0.14) : .black.opacity(0.35),
+                radius: 10,
+                y: 4
+            )
         }
         .buttonStyle(.plain)
     }
