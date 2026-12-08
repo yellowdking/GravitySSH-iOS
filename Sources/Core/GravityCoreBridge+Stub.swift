@@ -25,6 +25,8 @@ final class GravityCoreStubState {
     var setipConfigs: [String: SetipServerConfig] = [:]
     var setipCacheReady: Bool = false
     var setipCacheUpdatedAt: String = ""
+    var setipScriptVersion: String = "2.1.0"
+    var remoteProxies: [String: RemoteProxyStatus] = [:]
 
     func resetForInit(dataDir: String) {
         lockState = VaultLockState(
@@ -46,6 +48,8 @@ final class GravityCoreStubState {
         setipConfigs.removeAll()
         setipCacheReady = false
         setipCacheUpdatedAt = ""
+        setipScriptVersion = "2.1.0"
+        remoteProxies.removeAll()
     }
 
     @discardableResult
@@ -384,6 +388,7 @@ extension GravityCoreBridge {
             return try okVal(SetipListCacheStatus(
                 ready: stub.setipCacheReady,
                 updatedAt: stub.setipCacheUpdatedAt,
+                scriptVersion: stub.setipCacheReady ? stub.setipScriptVersion : nil,
                 fileCount: fileCnt,
                 comboCount: stub.setipCacheReady ? stub.setipCombos.count : 0,
                 totalBytes: stub.setipCacheReady ? 102_400 : 0,
@@ -397,6 +402,7 @@ extension GravityCoreBridge {
             return try okVal(SetipListCacheStatus(
                 ready: true,
                 updatedAt: ts,
+                scriptVersion: stub.setipScriptVersion,
                 fileCount: 38,
                 comboCount: stub.setipCombos.count,
                 totalBytes: 102_400,
@@ -463,9 +469,14 @@ extension GravityCoreBridge {
             let req = try? JSONDecoder().decode(Req.self, from: pData)
             let srvId = (req?.serverId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let cfg = stub.setipConfigs[srvId] ?? SetipServerConfig(serverId: srvId, mode: "local", rules: [])
+            let srvVer = cfg.lastPushedScriptVersion ?? ""
+            let needsUp = !srvVer.isEmpty && srvVer != stub.setipScriptVersion
             return try okVal(SetipInspectResult(
                 serverId: srvId,
-                installed: false,
+                installed: !srvVer.isEmpty,
+                version: srvVer,
+                localScriptVersion: stub.setipScriptVersion,
+                needsScriptUpgrade: needsUp,
                 mode: cfg.mode,
                 paused: false,
                 enableCron: cfg.mode == "server",
@@ -479,7 +490,7 @@ extension GravityCoreBridge {
                 cacheFileCount: stub.setipCacheReady ? 38 : 0,
                 serverListUpdatedAt: cfg.lastPushedListAt,
                 localListUpdatedAt: stub.setipCacheUpdatedAt,
-                needsListPush: cfg.mode == "local" && cfg.lastPushedListAt.isEmpty
+                needsListPush: cfg.mode == "local" && (cfg.lastPushedListAt.isEmpty || needsUp)
             ))
         case "setipApply":
             struct Req: Decodable { let sessionId: String?; let config: SetipServerConfig }
@@ -487,7 +498,10 @@ extension GravityCoreBridge {
             var updated = req.config
             let ts = ISO8601DateFormatter().string(from: Date())
             updated.lastAppliedAt = ts
-            if updated.mode == "local" { updated.lastPushedListAt = ts }
+            if updated.mode == "local" {
+                updated.lastPushedListAt = ts
+                updated.lastPushedScriptVersion = stub.setipScriptVersion
+            }
             if !updated.serverId.isEmpty { stub.setipConfigs[updated.serverId] = updated }
             return try okVal(updated)
         case "setipPushLists":
@@ -497,6 +511,7 @@ extension GravityCoreBridge {
             var cfg = stub.setipConfigs[srvId] ?? SetipServerConfig(serverId: srvId, mode: "local", rules: [])
             let ts = ISO8601DateFormatter().string(from: Date())
             cfg.lastPushedListAt = ts
+            cfg.lastPushedScriptVersion = stub.setipScriptVersion
             if !srvId.isEmpty { stub.setipConfigs[srvId] = cfg }
             return try okVal(cfg)
         case "setipTogglePause":
@@ -517,6 +532,35 @@ extension GravityCoreBridge {
             let img = (req?.image ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if img.isEmpty { return fail("镜像名称不能为空") }
             return try okVal(true)
+        case "sessionProxyGetStatus":
+            struct Req: Decodable { let sessionId: String? }
+            let req = try? JSONDecoder().decode(Req.self, from: pData)
+            let sid = (req?.sessionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let viaProxy = stub.settings.appProxyEnabled && !stub.settings.appProxyHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stub.settings.appProxyPort > 0
+            var st = stub.remoteProxies[sid] ?? RemoteProxyStatus(sessionId: sid)
+            st.sessionId = sid
+            st.viaAppProxy = viaProxy
+            return try okVal(st)
+        case "sessionProxySetEnabled":
+            struct Req: Decodable { let sessionId: String?; let enabled: Bool?; let injectEnv: Bool? }
+            let req = try? JSONDecoder().decode(Req.self, from: pData)
+            let sid = (req?.sessionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let viaProxy = stub.settings.appProxyEnabled && !stub.settings.appProxyHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stub.settings.appProxyPort > 0
+            let enabled = req?.enabled ?? false
+            if !enabled {
+                stub.remoteProxies.removeValue(forKey: sid)
+                return try okVal(RemoteProxyStatus(sessionId: sid, enabled: false, viaAppProxy: viaProxy))
+            }
+            return fail("会话不存在或未连接")
+        case "sessionProxySystemUpdate":
+            return fail("会话不存在或未连接")
+        case "sessionProxyDownload":
+            let req = try JSONDecoder().decode(ProxyDownloadRequest.self, from: pData)
+            let cleanUrl = req.url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !cleanUrl.hasPrefix("http://") && !cleanUrl.hasPrefix("https://") {
+                return fail("URL 仅支持 http/https")
+            }
+            return fail("会话不存在或未连接")
         default:
             return "{\"ok\":true,\"data\":null}"
         }
